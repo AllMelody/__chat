@@ -11,6 +11,8 @@ A SwiftUI IRC client for the Mac and the iPhone, built on Network.framework with
 
 Build settings that shape the code: Swift 6 language mode, `MainActor` default isolation, approachable concurrency (what Swift 6 doesn't already include of it, `NonisolatedNonsendingByDefault` and `InferIsolatedConformances`, is also set by name), and `MemberImportVisibility` (app targets only, not the tests). Deployment targets are macOS 26 and iOS 27. The mismatch is deliberate, so keep both.
 
+The executable inside both apps is named `ChatApp` (`EXECUTABLE_NAME`), while the bundle and every name people see stay `#!chat`. The system can't save a crash report for a process with a `#` in its name: on a phone the report is lost. The user means to go back to `#!chat` once the crashes are dealt with, so don't build on the name.
+
 ## Product decisions
 
 These are settled. Build within them.
