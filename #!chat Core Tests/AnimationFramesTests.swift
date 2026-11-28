@@ -1,4 +1,5 @@
 import Foundation
+import IOSurface
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
@@ -62,10 +63,21 @@ struct AnimationFramesTests {
         #expect(animation.repeatCount == .infinity)
     }
 
-    @Test func `A see-through GIF has no frames to play`() async throws {
+    @Test func `A see-through GIF's frames are see-through where it is`() async throws {
         let file = try gif(delays: [0.1, 0.1], seeThrough: true)
         defer { try! FileManager.default.removeItem(at: file) }
-        #expect(await AnimationFrames.load(from: file, maxPixelSize: 400) == nil)
+        let frames = try #require(await AnimationFrames.load(from: file, maxPixelSize: 400))
+        // The square is 8 across, 17 down from the top, and moves 8 to the right in the second frame.
+        #expect(frames.surfaces.map { alpha(of: $0, x: 4, y: 21) } == [0xFF, 0])
+        #expect(frames.surfaces.map { alpha(of: $0, x: 12, y: 21) } == [0, 0xFF])
+        #expect(frames.surfaces.map { alpha(of: $0, x: 30, y: 4) } == [0, 0])
+    }
+
+    /// How opaque a surface's pixel is, counted from its top left: blue, green, red, alpha.
+    private func alpha(of surface: IOSurface, x: Int, y: Int) -> UInt8 {
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        return surface.baseAddress.load(fromByteOffset: y * surface.bytesPerRow + x * 4 + 3, as: UInt8.self)
     }
 
     @Test func `A still image has no frames to play`() async throws {

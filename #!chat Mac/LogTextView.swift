@@ -38,24 +38,68 @@ private nonisolated final class LogLayoutManager: NSLayoutManager {
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
+
+    /// Leaves out the attachment a thumbnail is playing over: where a frame of the animation is
+    /// see-through, the attachment, which is its first frame, would show from under it.
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        var next = glyphsToShow.location
+        if let storage = textStorage, let textView = textContainers.first?.textView {
+            let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+            storage.enumerateAttribute(.ircAnimatedThumbnail, in: charRange, options: []) { value, range, _ in
+                guard value != nil else { return }
+                let glyph = self.glyphIndexForCharacter(at: range.location)
+                let frame = self.attachmentFrame(forGlyphAt: glyph, origin: origin)
+                guard MainActor.assumeIsolated({ (textView.delegate as? LogTextView.Coordinator)?.isPlayingThumbnail(over: frame) ?? false })
+                else { return }
+                super.drawGlyphs(forGlyphRange: NSRange(location: next, length: glyph - next), at: origin)
+                next = glyph + 1
+            }
+        }
+        super.drawGlyphs(forGlyphRange: NSRange(location: next, length: NSMaxRange(glyphsToShow) - next), at: origin)
+    }
+}
+
+extension NSLayoutManager {
+    /// Where the attachment that `glyph` stands for is drawn, in a text view whose container
+    /// is at `origin`: on its line's baseline. Read from the layout there is, asking for none.
+    fileprivate nonisolated func attachmentFrame(forGlyphAt glyph: Int, origin: NSPoint) -> NSRect {
+        let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        let baseline = location(forGlyphAt: glyph)
+        let size = attachmentSize(forGlyphAt: glyph)
+        return NSRect(x: origin.x + line.minX + baseline.x, y: origin.y + line.minY + baseline.y - size.height,
+                      width: size.width, height: size.height)
+    }
 }
 
 /// An animated thumbnail, playing over the attachment that shows its first frame. The text view
 /// can't draw the next frame without drawing its text again, where a layer's frames are played
 /// by Core Animation, with nothing for the app to do. Until the frames are drawn, and if they
-/// can't be, there's nothing in the layer and the attachment shows through it.
+/// can't be, there's nothing in the layer and the attachment shows through it. Once they play,
+/// the attachment under them isn't drawn (LogLayoutManager.drawGlyphs).
 private final class AnimatedThumbnailView: NSView {
     let file: URL
     private var loading: Task<Void, Never>?
+    /// Whether the frames are on the layer, moving or paused.
+    private(set) var isPlaying = false
 
     init(file: URL, frame: NSRect, maxPixelSize: Int) {
         self.file = file
         super.init(frame: frame)
         wantsLayer = true
         loading = Task { [weak self] in
-            guard let frames = await AnimationFrames.load(from: file, maxPixelSize: maxPixelSize) else { return }
-            self?.layer?.add(frames.animation, forKey: "frames")
+            guard let frames = await AnimationFrames.load(from: file, maxPixelSize: maxPixelSize), let self else { return }
+            layer?.add(frames.animation, forKey: "frames")
+            isPlaying = true
+            redrawAttachment()
         }
+    }
+
+    /// Has the text under a playing thumbnail drawn again, which is due wherever one starts
+    /// playing, comes to or leaves: whether an attachment is drawn depends on what's over it.
+    func redrawAttachment() {
+        guard isPlaying else { return }
+        // Without laying any text out for it: see Coordinator.updateAnimatedThumbnails.
+        (superview as? NSTextView)?.setNeedsDisplay(frame, avoidAdditionalLayout: true)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -140,6 +184,11 @@ struct LogTextView: NSViewRepresentable {
             }
         }
 
+        /// Whether a thumbnail is playing right over `frame`, where an attachment is drawn.
+        func isPlayingThumbnail(over frame: NSRect) -> Bool {
+            animatedThumbnails.contains { $0.isPlaying && $0.frame == frame }
+        }
+
         /// The text has just been drawn, so it may have been laid out again and its attachments
         /// moved, as when the log's width changes. What's playing follows once the drawing is
         /// over: views aren't to be moved in the middle of it.
@@ -178,31 +227,33 @@ struct LogTextView: NSViewRepresentable {
                 let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
                 storage.enumerateAttribute(.ircAnimatedThumbnail, in: characters) { value, range, _ in
                     guard let file = value as? URL else { return }
-                    // An attachment sits on its line's baseline.
-                    let glyph = layoutManager.glyphIndexForCharacter(at: range.location)
-                    let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
-                    let baseline = layoutManager.location(forGlyphAt: glyph)
-                    let size = layoutManager.attachmentSize(forGlyphAt: glyph)
-                    let frame = NSRect(x: origin.x + line.minX + baseline.x, y: origin.y + line.minY + baseline.y - size.height,
-                                       width: size.width, height: size.height)
+                    let frame = layoutManager.attachmentFrame(forGlyphAt: layoutManager.glyphIndexForCharacter(at: range.location), origin: origin)
                     guard frame.intersects(visible) else { return }
 
                     if let index = leftover.firstIndex(where: { $0.file == file }) {
                         let view = leftover.remove(at: index)
-                        // Only a real move: this runs after every drawing, and must not cause one.
-                        if view.frame != frame { view.frame = frame }
+                        // Only a real move, which has the text drawn again where a playing one was
+                        // and is: this runs after every drawing, and must not cause one each time.
+                        if view.frame != frame {
+                            view.redrawAttachment()
+                            view.frame = frame
+                            view.redrawAttachment()
+                        }
                         animatedThumbnails.append(view)
                     } else {
                         // Frames with the pixels this screen shows the thumbnail in.
                         let scale = textView.window?.backingScaleFactor ?? 1
-                        let view = AnimatedThumbnailView(file: file, frame: frame, maxPixelSize: Int(max(size.width, size.height) * scale))
+                        let view = AnimatedThumbnailView(file: file, frame: frame, maxPixelSize: Int(max(frame.width, frame.height) * scale))
                         textView.addSubview(view)
                         view.isPaused = animatedThumbnailsArePaused
                         animatedThumbnails.append(view)
                     }
                 }
             }
-            for view in leftover { view.removeFromSuperview() }
+            for view in leftover {
+                view.redrawAttachment()
+                view.removeFromSuperview()
+            }
         }
 
         /// Opens links in the browser. Everything rendered as a link is a web link already

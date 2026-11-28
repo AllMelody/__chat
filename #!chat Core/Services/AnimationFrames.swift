@@ -21,9 +21,8 @@ nonisolated struct AnimationFrames {
     /// show softer. Enough for about 100 frames at the Mac log's size on a 2x screen.
     static let memoryBudget = 48 * 1024 * 1024
 
-    /// The frames of the GIF in `file`, no bigger than `maxPixelSize` either way. Nil if they
-    /// can't be had, if the task is cancelled first, and for a GIF that's see-through anywhere:
-    /// the still thumbnail a log plays this over would show through it.
+    /// The frames of the GIF in `file`, no bigger than `maxPixelSize` either way, see-through
+    /// where the GIF is. Nil if they can't be had, or if the task is cancelled first.
     @concurrent
     static func load(from file: URL, maxPixelSize: Int) async -> AnimationFrames? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
@@ -43,7 +42,7 @@ nonisolated struct AnimationFrames {
         for index in 0..<count {
             guard !Task.isCancelled,
                   let frame = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary),
-                  let surface = opaqueSurface(drawing: frame) else { return nil }
+                  let surface = surface(drawing: frame) else { return nil }
             surfaces.append(surface)
             // ImageIO's delay is the browsers': a GIF asking for 10 ms or less gets 100.
             let gif = (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
@@ -62,8 +61,8 @@ nonisolated struct AnimationFrames {
         return max(1, Int(Double(longest) * (Double(memoryBudget) / bytes).squareRoot()))
     }
 
-    /// `frame` drawn into a surface of its own size, or nil if any of it is see-through.
-    private static func opaqueSurface(drawing frame: CGImage) -> IOSurface? {
+    /// `frame` drawn into a surface of its own size.
+    private static func surface(drawing frame: CGImage) -> IOSurface? {
         // What a GIF's colors are in. A surface that doesn't say is shown in the screen's own
         // colors, which on a wide-gamut screen are more saturated than the still thumbnail's.
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -79,12 +78,6 @@ nonisolated struct AnimationFrames {
         else { return nil }
         context.setBlendMode(.copy)
         context.draw(frame, in: CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
-
-        // Blue, green, red, alpha: every fourth byte of a row's pixels says how opaque one is.
-        for row in 0..<frame.height {
-            let pixels = UnsafeRawBufferPointer(start: surface.baseAddress + row * surface.bytesPerRow, count: frame.width * 4)
-            for alpha in stride(from: 3, to: pixels.count, by: 4) where pixels[alpha] != 0xFF { return nil }
-        }
         return surface
     }
 
