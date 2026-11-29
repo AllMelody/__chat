@@ -172,6 +172,9 @@ private struct LogView: View {
         .defaultScrollAnchor(.top, for: .alignment)   // a log shorter than the screen starts at its top
         .scrollPosition($position)
         .onChange(of: sentCount) { position.scrollTo(edge: .bottom) }
+        // As in Messages: scrolling above the keyboard leaves it up, and a drag down into it
+        // takes it down with the finger.
+        .scrollDismissesKeyboard(.interactively)
         // A log short enough to be all in view sits at its top, which to the scroll view isn't
         // its end, so it isn't kept there. When the keyboard, or one more line, leaves it too
         // tall for the room it has, it goes to its end.
