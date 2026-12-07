@@ -4,6 +4,9 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import os
+#if os(macOS)
+import AppKit
+#endif
 
 final class ImageCacheService {
     private nonisolated static let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "ImageCache")
@@ -205,7 +208,7 @@ final class ImageCacheService {
                     fetchImage(urlString: ytThumbURL, messageID: message.id, displayURL: key)
                 }
             } else {
-                if let cached = linkCache[key], cached.contentType.lowercased().hasPrefix("image/") {
+                if let cached = linkCache[key], Self.getsThumbnail(contentType: cached.contentType) {
                     addThumbnailPlaceholder(url: key, messageID: message.id)
                 }
                 fetchThumbnailIfNeeded(for: key, messageID: message.id)
@@ -241,7 +244,7 @@ final class ImageCacheService {
         }
         
         if let cached = linkCache[urlString] {
-            if cached.contentType.lowercased().hasPrefix("image/") {
+            if Self.getsThumbnail(contentType: cached.contentType) {
                 fetchImage(urlString: urlString, messageID: messageID)
             }
             return
@@ -262,11 +265,23 @@ final class ImageCacheService {
 
             let ct = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
             self.linkCache[urlString] = LinkCacheEntry(contentType: ct, lastChecked: Date())
-            if ct.lowercased().hasPrefix("image/") {
+            if Self.getsThumbnail(contentType: ct) {
                 self.addThumbnailPlaceholder(url: urlString, messageID: messageID)
                 self.fetchImage(urlString: urlString, messageID: messageID)
             }
         }
+    }
+
+    /// Whether a link that serves `contentType` gets a thumbnail: any image, but on the iPhone
+    /// not an SVG, which it has no way to draw (see vectorThumbnail). There it would only hold
+    /// a place that never fills.
+    private static func getsThumbnail(contentType: String) -> Bool {
+        let type = contentType.lowercased()
+        #if os(macOS)
+        return type.hasPrefix("image/")
+        #else
+        return type.hasPrefix("image/") && !type.hasPrefix("image/svg")
+        #endif
     }
     
     /// Fetches an image from `urlString` and stores the result.
@@ -337,7 +352,8 @@ final class ImageCacheService {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+                ?? vectorThumbnail(from: data, maxPixelSize: maxPixelSize) else { return nil }
 
         // The disk cache is best-effort (Caches can be purged at any time), so a failed write
         // only means the thumbnail is re-fetched next launch.
@@ -349,5 +365,22 @@ final class ImageCacheService {
             }
         }
         return cg
+    }
+
+    /// An SVG, which ImageIO doesn't read, drawn with its longest side `maxPixelSize`, however
+    /// small it says it is: it's drawn, not scaled, so it's sharp at any size. Only the Mac's
+    /// NSImage reads it, as a still; the iPhone doesn't ask (getsThumbnail), and gets nil. The
+    /// one other kind NSImage reads and ImageIO doesn't is PDF, which no server calls an image.
+    nonisolated static func vectorThumbnail(from data: Data, maxPixelSize: Int) -> CGImage? {
+        #if os(macOS)
+        guard let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = Double(maxPixelSize) / max(image.size.width, image.size.height)
+        var rect = CGRect(x: 0, y: 0, width: max(1, (image.size.width * scale).rounded()),
+                          height: max(1, (image.size.height * scale).rounded()))
+        // A point a pixel: without it the rect is in points, and the image comes out at the screen's scale.
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: [.ctm: AffineTransform.identity])
+        #else
+        return nil
+        #endif
     }
 }

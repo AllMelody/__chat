@@ -25,4 +25,11 @@ struct ImageThumbnailTests {
     func `Other links have no YouTube thumbnail`(url: String) throws {
         #expect(try thumb(url) == nil)
     }
+
+    @Test func `An SVG is drawn at the thumbnail size, however small it says it is`() throws {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="red"/></svg>"#
+        let image = try #require(ImageCacheService.vectorThumbnail(from: Data(svg.utf8), maxPixelSize: 600))
+        #expect(image.width == 600)
+        #expect(image.height == 400)
+    }
 }
