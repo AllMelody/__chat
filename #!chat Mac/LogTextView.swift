@@ -110,23 +110,9 @@ private final class AnimatedThumbnailView: NSView {
     /// Clicks and selections are the text's, attachment included.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// Whether the frames stand still. It's the layer's clock that stops, which holds the frame
-    /// it stopped on and goes on from there; taking the animation away would start it over.
+    /// Whether the frames stand still, where they were.
     var isPaused = false {
-        didSet {
-            guard isPaused != oldValue, let layer else { return }
-            if isPaused {
-                let stoppedAt = layer.convertTime(CACurrentMediaTime(), from: nil)
-                layer.speed = 0
-                layer.timeOffset = stoppedAt
-            } else {
-                let stoppedAt = layer.timeOffset
-                layer.speed = 1
-                layer.timeOffset = 0
-                layer.beginTime = 0
-                layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - stoppedAt
-            }
-        }
+        didSet { layer?.isClockStopped = isPaused }
     }
 }
 

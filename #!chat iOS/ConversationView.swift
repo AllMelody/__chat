@@ -262,8 +262,18 @@ private struct MessageRow: View {
 /// a phone's width, and no bigger on a wider screen; a narrower phone gets the width there is.
 /// That's more pixels than a thumbnail has (600 at most), so a big one is scaled up, a little
 /// soft. Until it has loaded, a placeholder holds its place.
+///
+/// An animated GIF plays, as the Mac's log plays it, unless Auto-Play Animated Images is off in
+/// the system's Accessibility settings. It stands still, where it was, while the app isn't the
+/// one in front.
 private struct ThumbnailView: View {
     let thumbnail: MessageThumbnail
+    @Environment(\.accessibilityPlayAnimatedImages) private var playsAnimatedImages
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
+    /// An animated thumbnail's frames, drawn, while it's in the log's view or near it. Only then,
+    /// because they take memory, every frame at once.
+    @State private var frames: AnimationFrames?
     private static let maxWidth: CGFloat = 370
     private static let maxHeight: CGFloat = 280
 
@@ -274,9 +284,20 @@ private struct ThumbnailView: View {
                 Image(decorative: image, scale: 1)
                     .resizable()
                     .scaledToFit()
+                    // The still is the first frame, and would show through wherever a frame
+                    // is see-through.
+                    .opacity(frames == nil ? 1 : 0)
+                    .overlay {
+                        if let frames {
+                            AnimationPlayer(frames: frames, isPaused: scenePhase != .active)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     // Rounded before it's framed: the frame is wider than an image that's
                     // tall or square.
                     .clipShape(.rect(cornerRadius: 6))
+                    // A tap is the link's, the still's place included while it's hidden.
+                    .contentShape(.rect)
                     .frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight, alignment: .leading)
             } else {
                 RoundedRectangle(cornerRadius: 6)
@@ -285,5 +306,42 @@ private struct ThumbnailView: View {
                     .frame(maxWidth: Self.maxWidth)
             }
         }
+        .task(id: animationToPlay) {
+            frames = nil
+            guard let file = animationToPlay, let image = thumbnail.image else { return }
+            let loaded = await AnimationFrames.load(from: file, maxPixelSize: pixelSize(of: image))
+            guard !Task.isCancelled else { return }   // gone from the log meanwhile
+            frames = loaded
+        }
+        .onDisappear { frames = nil }
+    }
+
+    private var animationToPlay: URL? {
+        playsAnimatedImages ? thumbnail.animation : nil
+    }
+
+    /// The longest side, in this screen's pixels, of the most room a thumbnail shaped like
+    /// `image` takes. Frames are drawn that big, or as big as the GIF if it's smaller.
+    private func pixelSize(of image: CGImage) -> Int {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        let scale = min(Self.maxWidth / width, Self.maxHeight / height)
+        return Int((max(width, height) * scale * displayScale).rounded(.up))
+    }
+}
+
+/// Plays an animated thumbnail's frames, drawn beforehand. A layer plays them by itself, with
+/// nothing for the app to do: see AnimationFrames.
+private struct AnimationPlayer: UIViewRepresentable {
+    let frames: AnimationFrames
+    let isPaused: Bool
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.layer.add(frames.animation, forKey: "frames")
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        view.layer.isClockStopped = isPaused
     }
 }

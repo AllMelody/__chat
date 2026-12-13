@@ -98,3 +98,26 @@ nonisolated struct AnimationFrames {
         return animation
     }
 }
+
+extension CALayer {
+    /// Whether the layer's clock is stopped, and with it the frames it plays. Stopped, it holds
+    /// the frame it's on, and started again it goes on from there; taking the animation away
+    /// would start it over.
+    var isClockStopped: Bool {
+        get { speed == 0 }
+        set {
+            guard newValue != isClockStopped else { return }
+            if newValue {
+                let stoppedAt = convertTime(CACurrentMediaTime(), from: nil)
+                speed = 0
+                timeOffset = stoppedAt
+            } else {
+                let stoppedAt = timeOffset
+                speed = 1
+                timeOffset = 0
+                beginTime = 0
+                beginTime = convertTime(CACurrentMediaTime(), from: nil) - stoppedAt
+            }
+        }
+    }
+}

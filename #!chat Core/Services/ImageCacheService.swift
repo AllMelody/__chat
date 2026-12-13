@@ -337,14 +337,12 @@ final class ImageCacheService {
     private nonisolated static func makeThumbnail(from data: Data, cachingPNGAt fileURL: URL, animationAt animationURL: URL) async -> CGImage? {
         guard !data.isEmpty, let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
 
-        #if os(macOS)   // the iPhone doesn't play them yet, and would keep megabytes for nothing
         // Best-effort, like the thumbnail's own file below: without it the thumbnail stays still.
         // Whatever the link served before, which may have been an animation, goes.
         try? FileManager.default.removeItem(at: animationURL)
         if CGImageSourceGetCount(src) > 1, CGImageSourceGetType(src) as String? == UTType.gif.identifier {
             try? data.write(to: animationURL, options: .atomic)   // whole or not at all, for whoever reads it
         }
-        #endif
 
         let maxPixelSize = 600
         let opts: [CFString: Any] = [

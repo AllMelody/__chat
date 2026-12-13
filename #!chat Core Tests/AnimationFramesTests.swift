@@ -1,6 +1,7 @@
 import Foundation
 import IOSurface
 import ImageIO
+import QuartzCore
 import Testing
 import UniformTypeIdentifiers
 @testable import __chat
@@ -94,6 +95,17 @@ struct AnimationFramesTests {
             return await AnimationFrames.load(from: file, maxPixelSize: 400)
         }
         #expect(await task.value == nil)
+    }
+
+    @Test func `A layer whose clock stops holds where it was, and goes on from there`() async throws {
+        let layer = CALayer()
+        layer.isClockStopped = true
+        let stoppedAt = layer.convertTime(CACurrentMediaTime(), from: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(layer.convertTime(CACurrentMediaTime(), from: nil) == stoppedAt)
+        layer.isClockStopped = false
+        #expect(layer.speed == 1)
+        #expect(abs(layer.convertTime(CACurrentMediaTime(), from: nil) - stoppedAt) < 0.05)
     }
 
     @Test func `Frames are as big as asked, unless the animation is smaller`() {
