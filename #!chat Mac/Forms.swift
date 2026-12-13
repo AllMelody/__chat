@@ -61,7 +61,7 @@ struct ServerFormView: View {
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 8) {
                 GridRow { Text("Name:"); TextField("Display name", text: $draft.name).textFieldStyle(.roundedBorder) }
                 GridRow { Text("Server:"); TextField("irc.example.net", text: $draft.host).textFieldStyle(.roundedBorder) }
-                GridRow { Text("Port:"); TextField("6697", text: $draft.port).textFieldStyle(.roundedBorder) }
+                GridRow { Text("Port:"); TextField(String(draft.usualPort), text: $draft.port).textFieldStyle(.roundedBorder) }
                 GridRow { Text("Password:"); SecureField("Optional", text: $draft.password).textFieldStyle(.roundedBorder) }
                 GridRow { Text("Nickname:"); TextField("Optional (uses default if blank)", text: $draft.nickname).textFieldStyle(.roundedBorder) }
                 GridRow {

@@ -10,10 +10,23 @@ struct ServerDraftTests {
         return draft
     }
 
-    @Test func `A new server starts out encrypted, on the usual TLS port`() {
+    @Test func `A new server starts out encrypted, its port empty for the usual TLS one`() {
         let draft = ServerDraft(server: nil)
         #expect(draft.useTLS)
-        #expect(draft.port == "6697")
+        #expect(draft.port == "")
+        #expect(draft.validPort == 6697)
+    }
+
+    @Test func `An empty port is the usual one for the encryption setting`() {
+        var draft = complete()
+        draft.useTLS = false
+        #expect(draft.port == "")   // stays empty
+        #expect(draft.validPort == 6667)
+        draft.port = " "
+        #expect(draft.validPort == 6667)
+        #expect(draft.canSave)
+        draft.port = "7000"
+        #expect(draft.validPort == 7000)
     }
 
     @Test func `Editing starts from the server's settings, port and all`() {
@@ -28,6 +41,7 @@ struct ServerDraftTests {
 
     @Test func `Turning TLS off and on moves between the usual ports, but leaves others alone`() {
         var draft = ServerDraft(server: nil)
+        draft.port = "6697"
         draft.useTLS = false
         #expect(draft.port == "6667")
         draft.useTLS = true
@@ -45,7 +59,7 @@ struct ServerDraftTests {
         draft = complete()
         draft.host = ""
         #expect(!draft.canSave)
-        for port in ["0", "65536", "port", ""] {
+        for port in ["0", "65536", "port"] {
             draft = complete()
             draft.port = port
             #expect(!draft.canSave, "port \(port)")

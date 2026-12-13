@@ -21,7 +21,7 @@ struct ServerFormView: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    field("Port", prompt: "6697", text: $draft.port)
+                    field("Port", prompt: String(draft.usualPort), text: $draft.port)
                         .keyboardType(.numberPad)
                     Toggle("Use SSL/TLS", isOn: $draft.useTLS)
                 }
