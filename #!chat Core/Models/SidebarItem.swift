@@ -70,7 +70,7 @@ extension SidebarItem {
     func canSend(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
         switch MessageRouter.parse(text) {
-        case .text, .me: return isReadyToChat
+        case .text, .me, .nowPlaying: return isReadyToChat
         default: return true
         }
     }

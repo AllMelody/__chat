@@ -23,6 +23,7 @@ struct CanSendTests {
         #expect(!channel(on: server(connected: true), joined: false).canSend("hi"))
         #expect(channel(on: server(connected: true), joined: true).canSend("hi"))
         #expect(!channel(on: server(connected: true), joined: false).canSend("/me waves"))
+        #expect(!channel(on: server(connected: true), joined: false).canSend("/np"))
         #expect(!channel(on: server(connected: true), joined: false).canSend("//not a command"))
     }
 

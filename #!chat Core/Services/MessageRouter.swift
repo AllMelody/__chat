@@ -13,6 +13,7 @@ enum MessageRouter {
         case msg(target: String, message: String)
         case query(nick: String, message: String?)   // open a private conversation, with a first message or without
         case me(String)                         // an action: "/me waves" shows as "* nick waves"
+        case nowPlaying                         // "/np" (or "/music"): an action saying what the Music app is playing
         case quit
         case names
         case topic(String?)                     // nil = request the current topic
@@ -52,6 +53,8 @@ enum MessageRouter {
         case "me":
             guard !parts.isEmpty else { return .usage("me") }
             return .me(parts.joined(separator: " "))
+        case "np", "music":
+            return .nowPlaying
         case "quit":
             return .quit
         case "names":

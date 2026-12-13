@@ -10,6 +10,9 @@ struct SlashCommandTests {
         ("/join #a,b,&c k1,k2", .join(channels: ["#a", "#b", "&c"], keys: ["k1", "k2"])),   // lists, as in the protocol
         ("/me waves at everyone", .me("waves at everyone")),
         ("/me", .usage("me")),                                                      // action required
+        ("/np", .nowPlaying),
+        ("/music", .nowPlaying),                                                    // the long name
+        ("/NP now", .nowPlaying),                                                   // takes nothing, ignores the rest
         ("/join", .usage("join")),                                                  // missing args
         ("/msg alice hello there world", .msg(target: "alice", message: "hello there world")),
         ("/msg alice", .usage("msg")),                                              // message required

@@ -933,7 +933,7 @@ extension ChatStore {
         // The server may answer a command, or a line to someone who's away; what's said in a
         // channel it doesn't answer, so chatting there doesn't keep the window open.
         let isChannelTalk = switch input {
-        case .text, .me: selection.channel != nil
+        case .text, .me, .nowPlaying: selection.channel != nil
         default: false
         }
         if !isChannelTalk { answerWindows[server.id, default: AnswerWindow()].userSent() }
@@ -945,6 +945,10 @@ extension ChatStore {
 
         case .me(let action):
             return send(action, asAction: true, to: selection)
+
+        case .nowPlaying:
+            guard sendTarget(for: selection) != nil else { return false }
+            Task { await sendNowPlaying(to: selection) }
 
         case .join(let channels, let keys):
             guard client != nil else { feedback("Not connected."); break }
@@ -1011,19 +1015,36 @@ extension ChatStore {
     /// Sends a message (with `asAction`, a `/me`) to the selected conversation, or says why it
     /// can't go yet.
     private func send(_ text: String, asAction: Bool = false, to selection: SidebarItem) -> Bool {
+        guard let target = sendTarget(for: selection) else { return false }
+        connectionService.sendMessage(text, asAction: asAction, to: target, from: selection.server)
+        return true
+    }
+
+    /// Where a line for the selected conversation goes now, or nil after saying why it can't.
+    private func sendTarget(for selection: SidebarItem) -> MessageTarget? {
         guard let target = selection.messageTarget else {
             log("Select a channel or private conversation first.", in: selection)
-            return false
+            return nil
         }
         guard connectionService.isRegistered(selection.server.id) else {
             log("Not connected.", in: selection)
-            return false
+            return nil
         }
         if let channel = selection.channel, !channel.joined {
             log("Not in \(channel.name).", in: selection)
-            return false
+            return nil
         }
-        connectionService.sendMessage(text, asAction: asAction, to: target, from: selection.server)
-        return true
+        return target
+    }
+
+    /// `/np`: says what Music is playing, as an action, in the conversation it was typed in.
+    /// Asking takes a moment, and the first time waits on the system's permission prompt.
+    private func sendNowPlaying(to selection: SidebarItem) async {
+        switch await NowPlaying.current() {
+        case .playing(let track): _ = send(NowPlaying.action(for: track), asAction: true, to: selection)
+        case .nothing: log("Nothing is playing in Music.", in: selection)
+        case .notAllowed: log(NowPlaying.notAllowedFeedback, in: selection)
+        case .failed(let reason): log("Couldn't ask Music: \(reason)", in: selection)
+        }
     }
 }
