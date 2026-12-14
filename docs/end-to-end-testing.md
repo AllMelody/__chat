@@ -34,6 +34,13 @@ The installed app, Debug builds and the unit-test host all share the bundle ID `
 
   Check the fake's own log to confirm it really replayed. Keep its control files to plain values like `#test 3`, because a stray word silently kills its control loop.
 
+## The simulator
+
+An iPhone Duo simulator reproduces layout and keyboard behavior: fold it, rotate it, press Home. The Duo has a simulator runtime of its own, which `xcodebuild -downloadPlatform iOS` fetches alongside the general one (about 15 GB together). Its iOS is the version the installed Xcode ships, which can be behind the phone's.
+
+- **No copy needed:** a Debug build in the simulator has its own container, apart from the Mac's and the phone's. It reaches the Mac's `127.0.0.1`, so point a server at a fake server there, with TLS off.
+- **Logs:** add a temporary `Logger` with a subsystem of its own. Stream it with `xcrun simctl spawn <udid> log stream --style compact --predicate 'subsystem == "…"'`, and read back what the stream missed with `log show --start`.
+
 ## A physical iPhone
 
 Ask the user before each phone session. The phone has to be unlocked and ready, so a run started without warning fails. Signing follows `CLAUDE.md`: the team goes on the `xcodebuild` command line only.

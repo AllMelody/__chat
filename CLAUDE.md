@@ -24,7 +24,7 @@ These are settled. Build within them.
   - the composer stays the AppKit field, which draws pasted line breaks as a gray `⏎`;
   - thumbnails keep square corners.
 - **The iPhone app** has its own stock UI (a `NavigationSplitView` sidebar), separate from the Mac's. It is iPhone only, no iPad. It runs in the foreground only and reconnects on return, so there is no push or background delivery. It may lag the Mac in features. Platform behavior is the default. When the user asks for a departure, keep it narrow and mark it with a short comment at the code. The navigation bar minimizes on scroll, as iOS does.
-- **The iPhone log's** rows are `Text` with `.textSelection(.enabled)`, so a selection can cross messages. Its scrolling and keyboard handling were settled by measuring on a device and are load-bearing.
+- **The iPhone log's** rows are `Text` with `.textSelection(.enabled)`, so a selection can cross messages. Its scrolling and keyboard handling were settled by measuring on a device and are load-bearing. Before changing either, read `docs/ios-log-scrolling.md`: how the log keeps its place, what was measured, the approaches that failed, and the cases to re-check.
 
 ## IRC behavior and scope
 
