@@ -158,6 +158,9 @@ private struct LogView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     /// The width the log is laid out at: the room it has, a moment late.
     @State private var width: CGFloat?
+    @Environment(\.scenePhase) private var scenePhase
+    /// Whether the user has scrolled the log away from its newest line.
+    @State private var isScrolledBack = false
 
     var body: some View {
         ScrollView {
@@ -171,17 +174,34 @@ private struct LogView: View {
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)   // a log shorter than the screen starts at its top
         .scrollPosition($position)
-        .onChange(of: sentCount) { position.scrollTo(edge: .bottom) }
+        .onChange(of: sentCount) { scrollToEnd() }
         // As in Messages: scrolling above the keyboard leaves it up, and a drag down into it
         // takes it down with the finger.
         .scrollDismissesKeyboard(.interactively)
         // A log short enough to be all in view sits at its top, which to the scroll view isn't
         // its end, so it isn't kept there. When the keyboard, or one more line, leaves it too
-        // tall for the room it has, it goes to its end.
+        // tall for the room it has, it goes to its end. Before it's laid out it has no room, and
+        // counts as all in view: a log whose rows run taller than the scroll view guessed opens
+        // at its top, and only its first real layout shows it doesn't fit.
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentSize.height <= geometry.containerSize.height
+            geometry.containerSize.height == 0 || geometry.contentSize.height <= geometry.containerSize.height
         } action: { _, isAllInView in
-            if !isAllInView { position.scrollTo(edge: .bottom) }
+            if !isAllInView { scrollToEnd() }
+        }
+        // In the background, iOS lays the app out a few times for its snapshots, once without
+        // the keyboard, and a short log can come back at its top with the keyboard over its
+        // end. So coming back, the log goes to its end, unless the user had scrolled away from
+        // it. That's read where their scroll comes to rest: what the scroll view reports as
+        // the keyboard rises can be a step behind.
+        .onScrollPhaseChange { _, phase, context in
+            if phase == .idle {
+                let geometry = context.geometry
+                let shownTo = geometry.contentOffset.y + geometry.contentInsets.top + geometry.containerSize.height
+                isScrolledBack = shownTo < geometry.contentSize.height - 1
+            }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active, !isScrolledBack { scrollToEnd() }
         }
         // The sidebar opening or closing changes the room the log has, within its animation.
         // Every line wraps again, the log's height changes by a lot, and staying at the end
@@ -194,6 +214,11 @@ private struct LogView: View {
             guard room > 0 else { return }   // not laid out yet
             Task { width = room }
         }
+    }
+
+    private func scrollToEnd() {
+        position.scrollTo(edge: .bottom)
+        isScrolledBack = false
     }
 }
 
