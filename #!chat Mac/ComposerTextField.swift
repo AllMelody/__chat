@@ -62,6 +62,35 @@ struct ComposerTextField: NSViewRepresentable {
     }
 
     final class FieldEditor: NSTextView {
+        /// TextKit 2 makes a field editor as wide as its line's text, though the line starts
+        /// after the padding at its left: a line longer than the field ends past the view's
+        /// edge, and the cursor after it isn't drawn. So the view reaches the end of the line
+        /// and the padding after it. This goes by the line, not by the size asked for, because
+        /// SwiftUI's layout keeps asking for the size the view already has.
+        override func setFrameSize(_ newSize: NSSize) {
+            var size = newSize
+            if isHorizontallyResizable, let line = textLayoutManager?.usageBoundsForTextContainer,
+               let padding = textContainer?.lineFragmentPadding {
+                let needed = NSRect(x: 0, y: 0, width: line.maxX + padding, height: 0)
+                size.width = max(size.width, backingAlignedRect(needed, options: .alignAllEdgesOutward).width)
+            }
+            super.setFrameSize(size)
+        }
+
+        /// AppKit scrolls a long line either to the end of the view or only as far as the
+        /// cursor, which leaves it half past the edge and the line a few points off from where
+        /// the last key left it. A scroll that stops in the room after the line goes on to the
+        /// end. (The 2 allows for rounding to pixels.)
+        override func adjustScroll(_ newVisible: NSRect) -> NSRect {
+            var visible = super.adjustScroll(newVisible)
+            if let clip = superview as? NSClipView, let padding = textContainer?.lineFragmentPadding,
+               visible.maxX < bounds.maxX, visible.maxX > bounds.maxX - padding - 2 {
+                let end = NSRect(origin: NSPoint(x: bounds.maxX, y: visible.minY), size: visible.size)
+                visible.origin.x = clip.constrainBoundsRect(end).minX
+            }
+            return visible
+        }
+
         override func paste(_ sender: Any?) {
             guard let pasted = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
             insertText(ComposerTextField.flatten(pasted), replacementRange: selectedRange())
@@ -187,9 +216,10 @@ struct ComposerTextField: NSViewRepresentable {
             context.coordinator.lastFocusRequest = focusRequest
             // Not when it already has focus: AppKit selects all the text of a field that takes
             // focus, and the next key would replace a half-typed message. For the same reason
-            // a draft that regains focus gets its insertion point back at the end.
-            if tf.currentEditor() == nil, tf.window?.makeFirstResponder(tf) == true {
-                tf.currentEditor()?.selectedRange = NSRange(location: (tf.stringValue as NSString).length, length: 0)
+            // a draft that regains focus gets its insertion point back at the end, in view.
+            if tf.currentEditor() == nil, tf.window?.makeFirstResponder(tf) == true, let editor = tf.currentEditor() {
+                editor.selectedRange = NSRange(location: (tf.stringValue as NSString).length, length: 0)
+                editor.scrollRangeToVisible(editor.selectedRange)
             }
         }
         let flat = Self.flatten(text)
