@@ -3,7 +3,7 @@ import Testing
 
 struct CanSendTests {
     private func server(connected: Bool) -> IRCServer {
-        let server = IRCServer(name: "n", host: "h", port: 6697, password: nil)
+        let server = IRCServer(settings: .init(name: "n", host: "h"))
         server.connectionStatus = connected ? .connected : .connecting
         return server
     }

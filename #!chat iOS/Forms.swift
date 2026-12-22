@@ -16,29 +16,29 @@ struct ServerFormView: View {
         NavigationStack {
             Form {
                 Section {
-                    field("Name", prompt: "Display name", text: $draft.name)
-                    field("Server", prompt: "irc.example.net", text: $draft.host)
+                    field("Name", prompt: "Display name", text: $draft.settings.name)
+                    field("Server", prompt: "irc.example.net", text: $draft.settings.host)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     field("Port", prompt: String(draft.usualPort), text: $draft.port)
                         .keyboardType(.numberPad)
-                    Toggle("Use SSL/TLS", isOn: $draft.useTLS)
+                    Toggle("Use SSL/TLS", isOn: $draft.settings.useTLS)
                 }
                 Section {
-                    field("Nickname", prompt: "Optional", text: $draft.nickname)
+                    field("Nickname", prompt: "Optional", text: $draft.settings.nickname)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     LabeledContent("Password") {
-                        SecureField("Optional", text: $draft.password)
+                        SecureField("Optional", text: $draft.settings.password)
                             .multilineTextAlignment(.trailing)
                     }
-                    Toggle("Log in with SASL", isOn: $draft.useSASL)
+                    Toggle("Log in with SASL", isOn: $draft.settings.useSASL)
                 } footer: {
                     Text("SASL logs the nickname in to its account with the password, instead of sending the password as the server’s. It needs both.")
                 }
                 Section {
-                    Toggle("Auto-connect on launch", isOn: $draft.autoConnectOnLaunch)
+                    Toggle("Auto-connect on launch", isOn: $draft.settings.autoConnectOnLaunch)
                 }
             }
             .navigationTitle(server == nil ? "Add Server" : "Edit Server")
@@ -56,7 +56,7 @@ struct ServerFormView: View {
                         store.selectedItemID = selection
                         dismiss()
                     }
-                    .disabled(!draft.canSave)
+                    .disabled(draft.completeSettings == nil)
                 }
             }
         }

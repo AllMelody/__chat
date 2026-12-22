@@ -4,25 +4,15 @@ import Observation
 @Observable
 final class IRCServer: Identifiable, LogOwner {
     let id: UUID
-    var name: String
-    var host: String
-    var port: Int
-    var password: String?
-    var useTLS: Bool = false
-    /// Log in to our account with SASL, using the nickname and `password`, instead of sending
-    /// `password` as the server's.
-    var useSASL: Bool = false
+    var settings: ServerSettings
+    var name: String { settings.name }
     var channels: [IRCChannel] = []
     var privateConversations: [IRCPrivateConversation] = []
     /// The channels and private conversations, in the sidebar's order.
     var conversations: [IRCConversation] { channels + privateConversations }
     var log: [ChatMessage] = []
-    var autoConnectOnLaunch: Bool = false
     // Last known nickname for this server (set on register or nick change)
     var currentNick: String?
-
-    // Per-server preferred nickname (nil/empty = use the app-wide default). Set by the user.
-    var nickname: String?
 
     // Connection status tracking - single source of truth
     var connectionStatus: ConnectionStatus = .disconnected
@@ -52,16 +42,9 @@ final class IRCServer: Identifiable, LogOwner {
         case reconnecting
     }
 
-    init(id: UUID = UUID(), name: String, host: String, port: Int, password: String?, useTLS: Bool = false, useSASL: Bool = false, autoConnectOnLaunch: Bool = false, nickname: String? = nil) {
+    init(id: UUID = UUID(), settings: ServerSettings) {
         self.id = id
-        self.name = name
-        self.host = host
-        self.port = port
-        self.password = password
-        self.useTLS = useTLS
-        self.useSASL = useSASL
-        self.autoConnectOnLaunch = autoConnectOnLaunch
-        self.nickname = nickname
+        self.settings = settings
     }
 
     // MARK: - Conversations
@@ -128,14 +111,12 @@ final class IRCServer: Identifiable, LogOwner {
     func toRecord() -> IRCServerRecord {
         let savedChannels = channels.filter(\.isSaved).map(\.name)
         let peers = privateConversations.map(\.name)
-        return IRCServerRecord(id: id, name: name, host: host, port: port, useTLS: useTLS, autoConnectOnLaunch: autoConnectOnLaunch, nickname: nickname,
-                               useSASL: useSASL, channels: savedChannels.isEmpty ? nil : savedChannels,
+        return IRCServerRecord(id: id, settings: settings, channels: savedChannels.isEmpty ? nil : savedChannels,
                                privateConversations: peers.isEmpty ? nil : peers)
     }
 
     convenience init(from r: IRCServerRecord) {
-        // ChatStore.loadServers fills in the password, from the Keychain.
-        self.init(id: r.id, name: r.name, host: r.host, port: r.port, password: nil, useTLS: r.useTLS ?? false, useSASL: r.useSASL ?? false, autoConnectOnLaunch: r.autoConnectOnLaunch ?? false, nickname: r.nickname)
+        self.init(id: r.id, settings: r.settings)
         // The saved channels show up at once, not yet joined; registering joins them.
         channels = (r.channels ?? []).map { name in
             let channel = IRCChannel(name: name)
@@ -148,19 +129,34 @@ final class IRCServer: Identifiable, LogOwner {
     }
 }
 
-/// A server as it's saved. Its password isn't here: that's in the Keychain.
-struct IRCServerRecord: Codable {
+/// A server as it's saved.
+struct IRCServerRecord {
     var id: UUID
-    var name: String
-    var host: String
-    var port: Int
-    var useTLS: Bool?
-    var autoConnectOnLaunch: Bool?
-    var nickname: String?
-    var useSASL: Bool?
+    var settings: ServerSettings
     /// The channels to join again on connecting, by name. Their keys aren't saved.
     var channels: [String]?
     /// The private conversations open, by whom they're with: kept, like the channels, so that
     /// a notification about one still has it to open after the app has quit.
     var privateConversations: [String]?
+}
+
+/// The settings are saved among the rest, rather than under a key of their own.
+extension IRCServerRecord: Codable {
+    private enum CodingKeys: CodingKey { case id, channels, privateConversations }
+
+    init(from decoder: any Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        id = try saved.decode(UUID.self, forKey: .id)
+        settings = try ServerSettings(from: decoder)
+        channels = try saved.decodeIfPresent([String].self, forKey: .channels)
+        privateConversations = try saved.decodeIfPresent([String].self, forKey: .privateConversations)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try settings.encode(to: encoder)
+        var saved = encoder.container(keyedBy: CodingKeys.self)
+        try saved.encode(id, forKey: .id)
+        try saved.encodeIfPresent(channels, forKey: .channels)
+        try saved.encodeIfPresent(privateConversations, forKey: .privateConversations)
+    }
 }

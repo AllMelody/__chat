@@ -14,7 +14,7 @@ struct IRCConnectionServiceTests {
             if case .lineReceived = event { return }
             events.continuation.yield(event)
         }
-        return fakes.map { IRCServer(name: "test", host: "127.0.0.1", port: Int($0.port), password: nil, nickname: "alice") }
+        return fakes.map { IRCServer(settings: .init(name: "test", host: "127.0.0.1", port: Int($0.port), useTLS: false, nickname: "alice")) }
     }
 
     /// Takes the service's next connection to `fake` through registration.

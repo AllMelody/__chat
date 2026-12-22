@@ -270,29 +270,20 @@ final class ChatStore {
     
     // MARK: - Server CRUD
     
-    func addServer(name: String, host: String, port: Int, password: String?, useTLS: Bool, useSASL: Bool = false, autoConnectOnLaunch: Bool = false, nickname: String? = nil) {
-        let server = IRCServer(name: name, host: host, port: port, password: password, useTLS: useTLS, useSASL: useSASL, autoConnectOnLaunch: autoConnectOnLaunch, nickname: nickname)
-        try! syncKeychain(password: password, for: server.id)
+    func addServer(_ settings: ServerSettings) {
+        let server = IRCServer(settings: settings)
+        try! savePassword(of: server)
         servers.append(server)
         selectedItemID = server.id
     }
-    
-    func updateServer(id: UUID, name: String, host: String, port: Int, password: String?, useTLS: Bool, useSASL: Bool = false, autoConnectOnLaunch: Bool, nickname: String? = nil) {
-        guard let idx = servers.firstIndex(where: { $0.id == id }) else { return }
-        let s = servers[idx]
-        s.name = name
-        s.host = host
-        s.port = port
-        s.password = password
-        s.useTLS = useTLS
-        s.useSASL = useSASL
-        s.autoConnectOnLaunch = autoConnectOnLaunch
-        s.nickname = nickname
-        try! syncKeychain(password: password, for: id)
-        // Force persistence because didSet on `servers` doesn't trigger for in-place mutation
-        persistServers()
+
+    /// The settings apply the next time the server connects.
+    func updateServer(_ server: IRCServer, to settings: ServerSettings) {
+        server.settings = settings
+        try! savePassword(of: server)
+        persistServers()   // changing a server isn't changing `servers`
     }
-    
+
     /// Asks the user to confirm before `deleteServer` runs: deleting can't be undone, and it
     /// also removes the server's password from the Keychain.
     func requestDeletion(of server: IRCServer) {
@@ -448,12 +439,12 @@ final class ChatStore {
         UserDefaults.standard.set(data, forKey: serversPersistenceKey)
     }
 
-    /// Writes the password to the Keychain, or deletes the entry if password is nil/empty.
-    private func syncKeychain(password: String?, for id: UUID) throws(KeychainError) {
-        if let password, !password.isEmpty {
-            try keychain.save(password: password, for: id)
+    /// Keeps the server's password in the Keychain, or nothing there if it has none.
+    private func savePassword(of server: IRCServer) throws(KeychainError) {
+        if server.settings.password.isEmpty {
+            try keychain.delete(for: server.id)
         } else {
-            try keychain.delete(for: id)
+            try keychain.save(password: server.settings.password, for: server.id)
         }
     }
 
@@ -464,14 +455,14 @@ final class ChatStore {
         let records = try! JSONDecoder().decode([IRCServerRecord].self, from: data)
         servers = records.map { record in
             let server = IRCServer(from: record)
-            server.password = try! keychain.password(for: record.id)
+            server.settings.password = try! keychain.password(for: record.id) ?? ""
             return server
         }
         selectedItemID = servers.first?.id
     }
     
     private func autoConnectFlaggedServers() {
-        for s in servers where s.autoConnectOnLaunch {
+        for s in servers where s.settings.autoConnectOnLaunch {
             connect(s)
         }
     }

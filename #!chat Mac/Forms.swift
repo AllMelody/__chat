@@ -59,24 +59,24 @@ struct ServerFormView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(server == nil ? "Add Server" : "Edit Server").font(.headline)
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 8) {
-                GridRow { Text("Name:"); TextField("Display name", text: $draft.name).textFieldStyle(.roundedBorder) }
-                GridRow { Text("Server:"); TextField("irc.example.net", text: $draft.host).textFieldStyle(.roundedBorder) }
+                GridRow { Text("Name:"); TextField("Display name", text: $draft.settings.name).textFieldStyle(.roundedBorder) }
+                GridRow { Text("Server:"); TextField("irc.example.net", text: $draft.settings.host).textFieldStyle(.roundedBorder) }
                 GridRow { Text("Port:"); TextField(String(draft.usualPort), text: $draft.port).textFieldStyle(.roundedBorder) }
-                GridRow { Text("Password:"); SecureField("Optional", text: $draft.password).textFieldStyle(.roundedBorder) }
-                GridRow { Text("Nickname:"); TextField("Optional (uses default if blank)", text: $draft.nickname).textFieldStyle(.roundedBorder) }
+                GridRow { Text("Password:"); SecureField("Optional", text: $draft.settings.password).textFieldStyle(.roundedBorder) }
+                GridRow { Text("Nickname:"); TextField("Optional (uses default if blank)", text: $draft.settings.nickname).textFieldStyle(.roundedBorder) }
                 GridRow {
                     Text("Log in with SASL:")
-                    Toggle("", isOn: $draft.useSASL)
+                    Toggle("", isOn: $draft.settings.useSASL)
                         .labelsHidden()
                         .help("Logs the nickname in to its account with the password, instead of sending the password as the server’s. Needs both.")
                 }
                 GridRow {
                     Text("Use SSL/TLS:")
-                    Toggle("", isOn: $draft.useTLS).labelsHidden()
+                    Toggle("", isOn: $draft.settings.useTLS).labelsHidden()
                 }
                 GridRow {
                     Text("Auto-connect on launch:")
-                    Toggle("", isOn: $draft.autoConnectOnLaunch).labelsHidden()
+                    Toggle("", isOn: $draft.settings.autoConnectOnLaunch).labelsHidden()
                 }
             }
             HStack {
@@ -87,7 +87,7 @@ struct ServerFormView: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!draft.canSave)
+                .disabled(draft.completeSettings == nil)
             }
         }
         .padding(16)

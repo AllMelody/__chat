@@ -20,7 +20,7 @@ The installed app, Debug builds and the unit-test host all share the bundle ID `
 - **Drive it from inside:** the shell has no Accessibility or Screen Recording permission, and asking for either would put a prompt on the user's screen. Type into the composer through its field editor (paste, then `doCommand(by: #selector(NSResponder.insertNewline(_:)))`), and pause about 0.3 s after each Return so SwiftUI clears the draft. Type line breaks as `⏎`, because a raw `\n` inserted into the one-line composer becomes a space.
 - **Record state as text:** `cacheDisplay` and `layer.render` miss the log's `NSTextView`.
 - **Wait for sends:** a sent line can sit in the flood queue for a while. Wait for it to appear in the log before relying on it.
-- **Passwords:** to give a harness server a password without touching the Keychain, add the server with `password: nil`, then set `server.password` in memory.
+- **Passwords:** to give a harness server a password without touching the Keychain, add the server without one, then set `server.settings.password` in memory.
 - **Output:** the sandboxed copy can only write to its container's temp folder. The harness can report over TCP to a sink next to the fake server instead.
 - **Logs:** use `/usr/bin/log show`, because in zsh `log` is a builtin.
 

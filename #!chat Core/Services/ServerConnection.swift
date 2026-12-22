@@ -73,16 +73,15 @@ final class ServerConnection {
         retry?.cancel()   // this is the attempt it was waiting to make
         retry = nil
         server.connectionStatus = .connecting
+        let settings = server.settings
         log(server.reconnectAttempt > 0 ?
             "Reconnecting to \(server.name) (attempt \(server.reconnectAttempt))" :
-            "Connecting to \(server.name) (\(server.host):\(server.port))")
+            "Connecting to \(server.name) (\(settings.host):\(settings.port))")
 
         // The nickname the user set for the server, else the one we last had there.
-        let nick = [server.nickname, server.currentNick].lazy
-            .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
-            .first(where: IRCName.isValidNickname) ?? Self.defaultNick
-        let client = IRCClient(host: server.host, port: server.port, useTLS: server.useTLS,
-                               nickname: nick, password: server.password, usesSASL: server.useSASL)
+        let nick = [settings.nickname, server.currentNick ?? ""].first(where: IRCName.isValidNickname) ?? Self.defaultNick
+        let client = IRCClient(host: settings.host, port: settings.port, useTLS: settings.useTLS, nickname: nick,
+                               password: settings.password.isEmpty ? nil : settings.password, usesSASL: settings.useSASL)
         client.onEvent = { [weak self] in self?.handle($0) }
         self.client = client
         timeout = after(.seconds(30)) {

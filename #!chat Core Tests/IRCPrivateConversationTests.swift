@@ -3,7 +3,7 @@ import Testing
 @testable import __chat
 
 struct IRCPrivateConversationTests {
-    private let server = IRCServer(name: "n", host: "h", port: 6697, password: nil)
+    private let server = IRCServer(settings: .init(name: "n", host: "h"))
 
     private func line(_ text: String, at time: TimeInterval) -> ChatMessage {
         ChatMessage(time: Date(timeIntervalSince1970: time), text: text)
