@@ -179,7 +179,7 @@ struct ContentView: View {
                         )
                         separator()
                         ForEach(server.channels) { ch in
-                            let item = SidebarItem(server: server, kind: .channel(ch))
+                            let item = SidebarItem(server: server, conversation: ch)
                             ConversationRow(
                                 item: item,
                                 unreadCount: ch.unreadCount,
@@ -192,12 +192,12 @@ struct ContentView: View {
                                 activeState: activeState,
                                 menuTitle: "Part Channel",
                                 select: { store.select(item) },
-                                menuAction: { store.partChannel(ch) }
+                                menuAction: { store.closeConversation(item) }
                             )
                             if ch.id != server.channels.last?.id || !server.privateConversations.isEmpty { separator() }
                         }
                         ForEach(server.privateConversations) { pm in
-                            let item = SidebarItem(server: server, kind: .privateConversation(pm))
+                            let item = SidebarItem(server: server, conversation: pm)
                             ConversationRow(
                                 item: item,
                                 unreadCount: pm.unreadCount,
@@ -210,7 +210,7 @@ struct ContentView: View {
                                 activeState: activeState,
                                 menuTitle: "Close Conversation",
                                 select: { store.select(item) },
-                                menuAction: { store.closePrivateConversation(pm, from: server) }
+                                menuAction: { store.closeConversation(item) }
                             )
                             if pm.id != server.privateConversations.last?.id { separator() }
                         }
@@ -231,7 +231,7 @@ struct ContentView: View {
     /// instead would lose a line at the top for each one gained, an edit of the whole text
     /// every time.
     private var currentMessages: [ChatMessage] {
-        store.selectedItem?.log ?? []
+        store.selectedItem?.logOwner.log ?? []
     }
     /// The channel's members, which it keeps in order.
     private var currentUsers: [String] {

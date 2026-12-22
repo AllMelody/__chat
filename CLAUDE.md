@@ -7,7 +7,7 @@ A SwiftUI IRC client for the Mac and the iPhone, built on Network.framework with
 - `#!chat Core/` holds everything shared: the IRC engine (`IRC/`), models, services, and `ChatStore`. It is a synchronized folder compiled into **both** app targets. It is deliberately not a Swift package, so both apps' module is `__chat` and nothing needs `public`. Platform differences go through `Platform.swift` or `#if os(macOS)`.
 - `#!chat Mac/` and `#!chat iOS/` hold each app's UI. Views with the same role share a name across the two apps (`ChatApp`, `ContentView`, `Sidebar`, …).
 - `#!chat Core Tests/` uses Swift Testing with `@testable import __chat`, hosted in the Mac app.
-- The IRC layer's `.privateMessage` (a PRIVMSG) is a different thing from the app's `IRCPrivateConversation` / `.privateConversation`.
+- The IRC layer's `.privateMessage` (a PRIVMSG) is a different thing from the app's `IRCPrivateConversation`.
 
 Build settings that shape the code: Swift 6 language mode, `MainActor` default isolation, approachable concurrency (what Swift 6 doesn't already include of it, `NonisolatedNonsendingByDefault` and `InferIsolatedConformances`, is also set by name), and `MemberImportVisibility` (app targets only, not the tests). Deployment targets are macOS 26 and iOS 27. The mismatch is deliberate, so keep both.
 

@@ -14,7 +14,7 @@ struct ConversationView: View {
     @State private var sentCount = 0
 
     var body: some View {
-        LogView(messages: item.log, thumbnails: prefs.showImageThumbnails ? store.messageThumbnails : [:], sentCount: sentCount)
+        LogView(messages: item.logOwner.log, thumbnails: prefs.showImageThumbnails ? store.messageThumbnails : [:], sentCount: sentCount)
             .safeAreaBar(edge: .bottom) { composer }
             // Going back to the list with the keyboard up, the system keeps the keyboard for this
             // screen, and brings it back for an instant as the next conversation slides in, with
@@ -82,15 +82,14 @@ struct ConversationView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Menu("More", systemImage: "ellipsis") {
-                switch item.kind {
-                case .server:
-                    ServerActions(server: item.server)
-                case .channel:
+                if item.channel != nil {
                     Button("Topic…", systemImage: "text.quote") { store.isPresentingTopicEditor = true }
                     Divider()
                     Button("Part Channel…", systemImage: "xmark", role: .destructive) { store.requestClosing(item) }
-                case .privateConversation:
+                } else if item.isConversation {
                     Button("Close Conversation…", systemImage: "xmark", role: .destructive) { store.requestClosing(item) }
+                } else {
+                    ServerActions(server: item.server)
                 }
             }
         }

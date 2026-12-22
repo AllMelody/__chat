@@ -119,16 +119,16 @@ struct IRCConnectionServiceTests {
             try await register(on: fake)
         }
         let pasted = servers[0].getOrCreateChannel(named: "#busy"), other = servers[1].getOrCreateChannel(named: "#quiet")
-        service.connection(to: servers[0]).say((1...8).map { "line \($0)" }.joined(separator: "\n"), to: .channel(pasted))
+        service.connection(to: servers[0]).say((1...8).map { "line \($0)" }.joined(separator: "\n"), in: pasted)
         #expect(pasted.log.count == 5)   // the rest wait their turn
-        service.connection(to: servers[1]).say("hello", to: .channel(other))
+        service.connection(to: servers[1]).say("hello", in: other)
         #expect(other.log.map(\.text) == ["hello"])
         #expect(try await quiet.nextLine() == "PRIVMSG #quiet hello")
 
         // A line said meanwhile goes after them, and none go once the conversation is closed.
-        service.connection(to: servers[0]).say("line 9", to: .channel(pasted))
+        service.connection(to: servers[0]).say("line 9", in: pasted)
         #expect(pasted.log.count == 5)
-        service.connection(to: servers[0]).cancelLines(to: pasted.id)
+        service.connection(to: servers[0]).cancelLines(to: pasted)
         try await Task.sleep(for: .milliseconds(700))
         #expect(pasted.log.count == 5)
     }
@@ -139,7 +139,7 @@ struct IRCConnectionServiceTests {
         service.connection(to: server).connect()
         try await register(on: fake)
         let channel = server.getOrCreateChannel(named: "#swift"), start = ContinuousClock.now
-        service.connection(to: server).say((1...7).map { "line \($0)" }.joined(separator: "\n"), to: .channel(channel))
+        service.connection(to: server).say((1...7).map { "line \($0)" }.joined(separator: "\n"), in: channel)
         for number in 1...7 { #expect(try await fake.nextLine() == "PRIVMSG #swift :line \(number)") }
         #expect(ContinuousClock.now - start >= .seconds(1))   // the last two had to wait
     }

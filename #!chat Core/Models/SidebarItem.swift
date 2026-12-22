@@ -3,64 +3,29 @@ import SwiftUI
 
 /// A sidebar row: a server, or one of its channels or private conversations.
 struct SidebarItem: Identifiable {
-    enum Kind { case server, channel(IRCChannel), privateConversation(IRCPrivateConversation) }
     /// The server this row is, or belongs to.
     let server: IRCServer
-    let kind: Kind
+    /// The channel or private conversation this row is; nil for the server itself.
+    var conversation: IRCConversation?
 
-    var id: UUID {
-        switch kind {
-        case .server: server.id
-        case .channel(let c): c.id
-        case .privateConversation(let pm): pm.id
-        }
-    }
-    var name: String {
-        switch kind {
-        case .server: server.name
-        case .channel(let c): c.name
-        case .privateConversation(let pm): pm.nickname
-        }
-    }
+    var id: UUID { conversation?.id ?? server.id }
+    var name: String { conversation?.name ?? server.name }
+    /// What the log shown while the row is selected belongs to.
+    var logOwner: any LogOwner { conversation ?? server }
+
     var systemImageName: String {
-        switch kind {
-        case .channel: "rectangle.3.group.bubble"
-        case .privateConversation: "person.2"
-        case .server:
-            switch server.connectionStatus {
-            case .connected: "network"
-            case .connecting: "network.badge.shield.half.filled"
-            case .reconnecting: "arrow.clockwise.circle"
-            case .connectionTimeout, .disconnected: "network.slash"
-            }
+        if isConversation { return channel != nil ? "rectangle.3.group.bubble" : "person.2" }
+        return switch server.connectionStatus {
+        case .connected: "network"
+        case .connecting: "network.badge.shield.half.filled"
+        case .reconnecting: "arrow.clockwise.circle"
+        case .connectionTimeout, .disconnected: "network.slash"
         }
     }
     /// Whether the row is a channel or private conversation, rather than a server.
-    var isConversation: Bool {
-        if case .server = kind { false } else { true }
-    }
+    var isConversation: Bool { conversation != nil }
     /// The row's channel, when it is one.
-    var channel: IRCChannel? {
-        guard case .channel(let channel) = kind else { return nil }
-        return channel
-    }
-    /// The log shown while the row is selected.
-    var log: [ChatMessage] {
-        switch kind {
-        case .server: server.log
-        case .channel(let c): c.log
-        case .privateConversation(let pm): pm.log
-        }
-    }
-    /// Where text typed while the row is selected goes; nil for a server, which only takes
-    /// commands.
-    var messageTarget: MessageTarget? {
-        switch kind {
-        case .server: nil
-        case .channel(let c): .channel(c)
-        case .privateConversation(let pm): .privateConversation(pm)
-        }
-    }
+    var channel: IRCChannel? { conversation as? IRCChannel }
 }
 
 extension SidebarItem {
@@ -78,12 +43,8 @@ extension SidebarItem {
     /// The server is connected and, for a channel, we're in it. A server's own log takes only
     /// commands.
     var isReadyToChat: Bool {
-        guard server.isConnected else { return false }
-        switch kind {
-        case .channel(let channel): return channel.joined
-        case .privateConversation: return true
-        case .server: return false
-        }
+        guard server.isConnected, let conversation else { return false }
+        return conversation.isOpen
     }
 }
 

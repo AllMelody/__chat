@@ -11,7 +11,7 @@ struct CanSendTests {
     private func channel(on server: IRCServer, joined: Bool) -> SidebarItem {
         let channel = server.getOrCreateChannel(named: "#swift")
         channel.joined = joined
-        return SidebarItem(server: server, kind: .channel(channel))
+        return SidebarItem(server: server, conversation: channel)
     }
 
     @Test func `Nothing typed, nothing to send`() {
@@ -29,10 +29,10 @@ struct CanSendTests {
 
     @Test func `A private conversation waits only for the connection`() {
         let connected = server(connected: true)
-        let pm = SidebarItem(server: connected, kind: .privateConversation(connected.getOrCreatePrivateConversation(with: "bob")))
+        let pm = SidebarItem(server: connected, conversation: connected.getOrCreatePrivateConversation(with: "bob"))
         #expect(pm.canSend("hi"))
         let offline = server(connected: false)
-        let pmOffline = SidebarItem(server: offline, kind: .privateConversation(offline.getOrCreatePrivateConversation(with: "bob")))
+        let pmOffline = SidebarItem(server: offline, conversation: offline.getOrCreatePrivateConversation(with: "bob"))
         #expect(!pmOffline.canSend("hi"))
     }
 
@@ -45,7 +45,7 @@ struct CanSendTests {
 
     @Test func `A server's log takes commands, never chat`() {
         let connected = server(connected: true)
-        let log = SidebarItem(server: connected, kind: .server)
+        let log = SidebarItem(server: connected)
         #expect(!log.canSend("hello"))
         #expect(log.canSend("/join #a"))
     }

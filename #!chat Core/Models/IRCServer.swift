@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 @Observable
-final class IRCServer: Identifiable {
+final class IRCServer: Identifiable, LogOwner {
     let id: UUID
     var name: String
     var host: String
@@ -14,6 +14,8 @@ final class IRCServer: Identifiable {
     var useSASL: Bool = false
     var channels: [IRCChannel] = []
     var privateConversations: [IRCPrivateConversation] = []
+    /// The channels and private conversations, in the sidebar's order.
+    var conversations: [IRCConversation] { channels + privateConversations }
     var log: [ChatMessage] = []
     var autoConnectOnLaunch: Bool = false
     // Last known nickname for this server (set on register or nick change)
@@ -62,7 +64,7 @@ final class IRCServer: Identifiable {
         self.nickname = nickname
     }
 
-    // MARK: - Channel/PM Helpers
+    // MARK: - Conversations
     // Names are matched the way the server matches them (IRCName.equal).
 
     /// Existing channel with this name
@@ -72,7 +74,12 @@ final class IRCServer: Identifiable {
 
     /// Existing private conversation with this nick
     func privateConversation(with nickname: String) -> IRCPrivateConversation? {
-        privateConversations.first { IRCName.equal($0.nickname, nickname) }
+        privateConversations.first { IRCName.equal($0.name, nickname) }
+    }
+
+    /// Existing conversation with this name, of either kind: no nick looks like a channel's
+    func conversation(named name: String) -> IRCConversation? {
+        conversations.first { IRCName.equal($0.name, name) }
     }
 
     /// Gets existing channel or creates a new one
@@ -86,9 +93,20 @@ final class IRCServer: Identifiable {
     /// Gets existing private conversation or creates a new one
     func getOrCreatePrivateConversation(with nickname: String) -> IRCPrivateConversation {
         if let existing = privateConversation(with: nickname) { return existing }
-        let pm = IRCPrivateConversation(nickname: nickname)
+        let pm = IRCPrivateConversation(name: nickname)
         privateConversations.append(pm)
         return pm
+    }
+
+    /// Gets existing conversation or creates a new one, a channel if that's what the name is
+    func getOrCreateConversation(named name: String) -> IRCConversation {
+        IRCName.isChannel(name) ? getOrCreateChannel(named: name) : getOrCreatePrivateConversation(with: name)
+    }
+
+    /// Takes a conversation off the server, and off the sidebar with that
+    func remove(_ conversation: IRCConversation) {
+        channels.removeAll { $0 === conversation }
+        privateConversations.removeAll { $0 === conversation }
     }
 
     /// Follows the rename of whoever a private conversation is with; nil when there's none. If
@@ -96,11 +114,11 @@ final class IRCServer: Identifiable {
     /// this one: both would be sending to the same person.
     func renamePrivateConversation(from oldNick: String, to newNick: String) -> (renamed: IRCPrivateConversation, absorbed: IRCPrivateConversation?)? {
         guard let renamed = privateConversation(with: oldNick) else { return nil }
-        let absorbed = privateConversations.first { $0 !== renamed && IRCName.equal($0.nickname, newNick) }
-        renamed.nickname = newNick
+        let absorbed = privateConversations.first { $0 !== renamed && IRCName.equal($0.name, newNick) }
+        renamed.name = newNick
         if let absorbed {
             renamed.absorb(absorbed)
-            privateConversations.removeAll { $0 === absorbed }
+            remove(absorbed)
         }
         return (renamed, absorbed)
     }
@@ -109,7 +127,7 @@ final class IRCServer: Identifiable {
 
     func toRecord() -> IRCServerRecord {
         let savedChannels = channels.filter(\.isSaved).map(\.name)
-        let peers = privateConversations.map(\.nickname)
+        let peers = privateConversations.map(\.name)
         return IRCServerRecord(id: id, name: name, host: host, port: port, useTLS: useTLS, autoConnectOnLaunch: autoConnectOnLaunch, nickname: nickname,
                                useSASL: useSASL, channels: savedChannels.isEmpty ? nil : savedChannels,
                                privateConversations: peers.isEmpty ? nil : peers)

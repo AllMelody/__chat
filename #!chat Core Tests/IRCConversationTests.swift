@@ -1,7 +1,7 @@
 import Testing
 @testable import __chat
 
-struct IRCChannelTests {
+struct IRCConversationTests {
     @Test func `Members stay in the member list's order as they come, go and rename`() {
         let channel = IRCChannel(name: "#swift")
         channel.setUsers(["dave", "Bob", "alice10", "alice9", "carol"])
@@ -54,12 +54,13 @@ struct IRCChannelTests {
     }
 
     @Test func `In a private conversation too`() {
-        let pm = IRCPrivateConversation(nickname: "bob")
+        let pm = IRCPrivateConversation(name: "bob")
         pm.countUnread(line("hey"), isOnScreen: false)
         pm.countUnread(line("hey"), isOnScreen: false)
         pm.countUnread(line("hi!", fromMe: true), isOnScreen: false)
         #expect(pm.unreadCount == 0)
         pm.countUnread(line("how are you?"), isOnScreen: false)
         #expect(pm.unreadCount == 1)
+        #expect(pm.attentionCount == 1)   // meant for us, mention or not
     }
 }

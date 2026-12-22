@@ -46,7 +46,7 @@ struct ServerRow: View {
     }
 
     var body: some View {
-        let item = SidebarItem(server: server, kind: .server)
+        let item = SidebarItem(server: server)
         SidebarRowBase(isSelected: isSelected, indent: 0, rowHeight: rowHeight, activeState: activeState) {
             Image(systemName: item.systemImageName)
                 .frame(width: iconColWidth, alignment: .center)

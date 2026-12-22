@@ -1,18 +1,55 @@
 import Foundation
 import Observation
 
+/// Something with a log: a server, or one of its conversations.
+protocol LogOwner: AnyObject {
+    var log: [ChatMessage] { get set }
+}
+
+/// Where people talk, on a server: a channel, or a private conversation.
 @Observable
-final class IRCChannel: Identifiable {
+class IRCConversation: Identifiable, LogOwner {
     let id = UUID()
+    /// The channel's name, or the nick of whoever a private conversation is with: where what's
+    /// said here is sent.
     var name: String
-    var topic: String?
-    /// Who's in the channel, in the order the member list shows them. The helpers below keep
-    /// it sorted as it changes, so showing it never has to sort.
-    private(set) var users: [String] = []
     var log: [ChatMessage] = []
     var unreadCount: Int = 0
     /// How many of the unread messages mention us.
     var mentionCount: Int = 0
+
+    init(name: String) { self.name = name }
+
+    /// How many of the unread messages were meant for us.
+    var attentionCount: Int { mentionCount }
+    /// Whether what's said here now reaches anyone, once the server is connected.
+    var isOpen: Bool { true }
+
+    /// Counts a line that has just arrived as unread, unless the user saw it arrive. A line of
+    /// our own, said from another client or played back by a bouncer, means we were reading
+    /// the conversation when we said it: everything before it is read.
+    func countUnread(_ message: ChatMessage, isOnScreen: Bool) {
+        if message.isFromMe {
+            markRead()
+        } else if !isOnScreen {
+            unreadCount += 1
+            if message.isHighlight { mentionCount += 1 }
+        }
+    }
+
+    func markRead() {
+        unreadCount = 0
+        mentionCount = 0
+    }
+}
+
+@Observable
+final class IRCChannel: IRCConversation {
+    var topic: String?
+    /// Who's in the channel, in the order the member list shows them. The helpers below keep
+    /// it sorted as it changes, so showing it never has to sort.
+    private(set) var users: [String] = []
+    /// Whether we're in the channel. We may not be: disconnected, kicked, or not let in.
     var joined: Bool = false
     /// We were kicked out and haven't rejoined since. Reconnecting doesn't rejoin it either:
     /// going back is the user's call.
@@ -29,20 +66,7 @@ final class IRCChannel: Identifiable {
     /// be logged again (ChatStore.userJoined).
     @ObservationIgnored var isRejoining = false
 
-    init(name: String) { self.name = name }
-
-    /// Counts a line that has just arrived as unread, unless the user saw it arrive. A line of
-    /// our own, said from another client or played back by a bouncer, means we were reading
-    /// the channel when we said it: everything before it is read.
-    func countUnread(_ message: ChatMessage, isOnScreen: Bool) {
-        if message.isFromMe {
-            unreadCount = 0
-            mentionCount = 0
-        } else if !isOnScreen {
-            unreadCount += 1
-            if message.isHighlight { mentionCount += 1 }
-        }
-    }
+    override var isOpen: Bool { joined }
 
     // MARK: - User Management Helpers
     // Nicks are compared the way the server compares them (IRCName.equal).
@@ -97,22 +121,8 @@ final class IRCChannel: Identifiable {
 
 /// A conversation with one other person, by private messages.
 @Observable
-final class IRCPrivateConversation: Identifiable {
-    let id = UUID()
-    var nickname: String
-    var log: [ChatMessage] = []
-    var unreadCount: Int = 0
-
-    init(nickname: String) { self.nickname = nickname }
-
-    /// Counts a line that has just arrived as unread, as IRCChannel.countUnread does.
-    func countUnread(_ message: ChatMessage, isOnScreen: Bool) {
-        if message.isFromMe {
-            unreadCount = 0
-        } else if !isOnScreen {
-            unreadCount += 1
-        }
-    }
+final class IRCPrivateConversation: IRCConversation {
+    override var attentionCount: Int { unreadCount }   // all of it was said to us
 
     /// Takes in what another conversation has, its lines among ours by time. Each log's own lines
     /// keep their order, which isn't strictly by time: some are stamped by a bouncer's clock.

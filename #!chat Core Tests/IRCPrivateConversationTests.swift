@@ -14,7 +14,7 @@ struct IRCPrivateConversationTests {
         let (renamed, absorbed) = try #require(server.renamePrivateConversation(from: "ALICE", to: "alice_away"))
         #expect(renamed === alice)
         #expect(absorbed == nil)
-        #expect(server.privateConversations.map(\.nickname) == ["alice_away"])
+        #expect(server.privateConversations.map(\.name) == ["alice_away"])
         #expect(server.renamePrivateConversation(from: "nobody", to: "somebody") == nil)
     }
 
@@ -23,7 +23,7 @@ struct IRCPrivateConversationTests {
         let (renamed, absorbed) = try #require(server.renamePrivateConversation(from: "alice", to: "Alice"))
         #expect(renamed === alice)
         #expect(absorbed == nil)
-        #expect(server.privateConversations.map(\.nickname) == ["Alice"])
+        #expect(server.privateConversations.map(\.name) == ["Alice"])
     }
 
     @Test func `Renamed to someone we have a conversation with, the two become one`() throws {
@@ -39,7 +39,7 @@ struct IRCPrivateConversationTests {
         let (renamed, absorbed) = try #require(server.renamePrivateConversation(from: "alice_", to: "Alice"))
         #expect(renamed === current)
         #expect(absorbed === old)
-        #expect(server.privateConversations.map(\.nickname) == ["bob", "Alice"])
+        #expect(server.privateConversations.map(\.name) == ["bob", "Alice"])
         #expect(current.log.map(\.text) == ["a1", "b3", "b2", "a4", "b5", "a6"])
         #expect(current.unreadCount == 3)
     }

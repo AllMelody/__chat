@@ -26,19 +26,9 @@ struct SidebarView: View {
                                 .tint(.red)
                             }
                     }
-                    ForEach(server.channels) { channel in
-                        ConversationRow(item: SidebarItem(server: server, kind: .channel(channel)),
-                                        unreadCount: channel.unreadCount,
-                                        wantsAttention: channel.mentionCount > 0,
-                                        isDimmed: !channel.joined)
-                            .tag(channel.id)
-                    }
-                    ForEach(server.privateConversations) { pm in
-                        ConversationRow(item: SidebarItem(server: server, kind: .privateConversation(pm)),
-                                        unreadCount: pm.unreadCount,
-                                        wantsAttention: pm.unreadCount > 0,   // all of it was said to us
-                                        isDimmed: false)
-                            .tag(pm.id)
+                    ForEach(server.conversations) { conversation in
+                        ConversationRow(item: SidebarItem(server: server, conversation: conversation), conversation: conversation)
+                            .tag(conversation.id)
                     }
                 }
             }
@@ -99,7 +89,7 @@ private struct ServerRow: View {
                 }
             }
         } icon: {
-            Image(systemName: SidebarItem(server: server, kind: .server).systemImageName)
+            Image(systemName: SidebarItem(server: server).systemImageName)
                 .foregroundStyle(server.connectionStatus.color)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -112,10 +102,7 @@ private struct ServerRow: View {
 private struct ConversationRow: View {
     @Environment(ChatStore.self) private var store
     let item: SidebarItem
-    let unreadCount: Int
-    let wantsAttention: Bool
-    /// A channel we're not in right now: disconnected, kicked, or not let in.
-    let isDimmed: Bool
+    let conversation: IRCConversation
 
     var body: some View {
         Label {
@@ -123,15 +110,15 @@ private struct ConversationRow: View {
         } icon: {
             Image(systemName: item.systemImageName)
                 .overlay(alignment: .topTrailing) {
-                    if unreadCount > 0 {
+                    if conversation.unreadCount > 0 {
                         Circle()
-                            .fill(wantsAttention ? Color.red : Color.accentColor)
+                            .fill(conversation.attentionCount > 0 ? Color.red : Color.accentColor)
                             .frame(width: 8, height: 8)
                             .offset(x: 3, y: -3)
                     }
                 }
         }
-        .opacity(isDimmed ? 0.5 : 1)
+        .opacity(conversation.isOpen ? 1 : 0.5)   // a channel we're not in right now
         // No confirmation, as in the Mac's sidebar menu; a full swipe would be too easy to make
         // by mistake, though.
         .contextMenu { closeButton }
@@ -168,7 +155,7 @@ struct ServerActions: View {
             Button("Connect", systemImage: "bolt.horizontal") { store.connect(server) }
         }
         if offersLog {
-            Button("Show Log", systemImage: "doc.plaintext") { store.select(SidebarItem(server: server, kind: .server)) }
+            Button("Show Log", systemImage: "doc.plaintext") { store.select(SidebarItem(server: server)) }
         }
         Divider()
         Button("Edit Server…", systemImage: "pencil") {
