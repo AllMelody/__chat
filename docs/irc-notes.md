@@ -20,4 +20,4 @@ So own private messages don't show twice. Reviews have twice reported missing pr
   - `IRCSession.memberStatusPrefixes` assumes `~&@%+` for PREFIX.
 
   Clients should use the advertised values, and the documented defaults until a server advertises them (modern.ircdocs.horse). `IRCName` also serves the app (the join sheet, `/join`, nick validation), where no server is at hand, so a fix has to decide what those use.
-- **`/msg @#chan text`:** the message reaches the channel's ops, but `IRCConnectionService.sendMessageToTarget` also opens a private-conversation window named "@#chan", because `IRCName.isChannel("@#chan")` is false.
+- **`/msg @#chan text`:** the message reaches the channel's ops, but `ChatStore.say` also opens a private-conversation window named "@#chan", because `IRCName.isChannel("@#chan")` is false.

@@ -57,8 +57,6 @@ final class ChatStore {
     @ObservationIgnored private var badgeTask: Task<Void, Never>?
     @ObservationIgnored private var conversationsSaveTask: Task<Void, Never>?
     @ObservationIgnored private var applicationObservers: [any NSObjectProtocol] = []
-    /// For each server, whether its replies answer what the user sent from here.
-    @ObservationIgnored private var answerWindows: [UUID: AnswerWindow] = [:]
     
     init() {
         setupServices()
@@ -84,7 +82,6 @@ final class ChatStore {
             self?.noteLogsChanged()
             if message.isPrivmsg { self?.addThumbnails(for: message) }
         }
-        connectionService.servers = { [weak self] in self?.servers ?? [] }
         notificationService.onSelectConversation = { [weak self] serverID, name in
             guard let self, let server = self.server(withID: serverID),
                   let item = self.conversation(named: name, on: server) else { return }
@@ -182,13 +179,17 @@ final class ChatStore {
     
     /// Connects at the user's request (or for auto-connect on launch).
     func connect(_ server: IRCServer) {
-        connectionService.connect(server)
+        connection(to: server).connect()
     }
     
     /// Disconnects at the user's request. The server's channels and private conversations
     /// stay, with what was said in them; connecting again rejoins the channels.
     func disconnect(_ server: IRCServer) {
-        connectionService.disconnect(server)
+        connection(to: server).disconnect()
+    }
+
+    private func connection(to server: IRCServer) -> ServerConnection {
+        connectionService.connection(to: server)
     }
 
     // MARK: - Channels
@@ -196,10 +197,17 @@ final class ChatStore {
     /// Joins channels at the user's request and shows the first, which is where the join's
     /// outcome appears. `keys` go with `names` in order, as far as they reach.
     func joinChannels(_ names: [String], keys: [String] = [], on server: IRCServer) {
+        guard server.isConnected else {
+            log("Not connected.", in: whereToShow(somethingAbout: nil, on: server))
+            return
+        }
         for (index, name) in names.enumerated() {
+            let key = index < keys.count ? keys[index] : nil
+            connection(to: server).send(.join(name, key: key))
+            let channel = server.getOrCreateChannel(named: name)
+            if let key { channel.key = key }
             // Asked for, the join is news, even into a channel a reconnect is rejoining.
-            server.channel(named: name)?.isRejoining = false
-            connectionService.joinChannel(name, key: index < keys.count ? keys[index] : nil, on: server)
+            channel.isRejoining = false
         }
         if let first = names.first, let channel = server.channel(named: first) {
             select(SidebarItem(server: server, kind: .channel(channel)))
@@ -216,12 +224,12 @@ final class ChatStore {
     /// Asks the server who `nick` is, as /whois does. Asked for, the answer shows where the
     /// user is looking (AnswerWindow).
     func whois(_ nick: String, on server: IRCServer) {
-        guard connectionService.isRegistered(server.id), let client = connectionService.clients[server.id] else {
+        guard server.isConnected else {
             log("Not connected.", in: whereToShow(somethingAbout: nil, on: server))
             return
         }
-        answerWindows[server.id, default: AnswerWindow()].userSent()
-        client.send(.whois(nick))
+        server.answerWindow.userSent()
+        connection(to: server).send(.whois(nick))
     }
 
     /// Leaves a channel and closes it. One we're no longer in (kicked, or disconnected) just
@@ -229,21 +237,21 @@ final class ChatStore {
     func partChannel(_ channel: IRCChannel) {
         guard let server = servers.first(where: { $0.channels.contains(where: { $0.id == channel.id }) }) else { return }
         // "Parted" is logged when the server confirms.
-        if channel.joined { connectionService.partChannel(named: channel.name, on: server) }
+        if channel.joined { connection(to: server).send(.part(channel.name)) }
         remove(channel, from: server)
     }
 
     func setTopic(_ topic: String, on channel: IRCChannel) {
         guard let server = servers.first(where: { $0.channels.contains(where: { $0.id == channel.id }) }) else { return }
-        guard connectionService.isRegistered(server.id) else {
+        guard server.isConnected else {
             log("Not connected.", in: SidebarItem(server: server, kind: .channel(channel)))
             return
         }
-        connectionService.sendTopicChange(topic, for: channel.name, on: server)
+        connection(to: server).send(.topic(channel.name, topic))
     }
 
     func closePrivateConversation(_ pm: IRCPrivateConversation, from server: IRCServer) {
-        connectionService.cancelQueuedLines(to: pm.id, on: server)
+        connection(to: server).cancelLines(to: pm.id)
         discardThumbnails(for: pm.log)
         server.privateConversations.removeAll { $0.id == pm.id }
         server.log.append(ChatMessage(time: Date(), text: "Closed conversation with \(pm.nickname)"))
@@ -269,7 +277,7 @@ final class ChatStore {
 
     /// Takes a channel off the sidebar, along with everything kept for it.
     private func remove(_ channel: IRCChannel, from server: IRCServer) {
-        connectionService.cancelQueuedLines(to: channel.id, on: server)
+        connection(to: server).cancelLines(to: channel.id)
         discardThumbnails(for: channel.log)
         server.channels.removeAll { $0.id == channel.id }
         persistServers()   // it's no longer one to join again
@@ -327,7 +335,7 @@ final class ChatStore {
     /// in a reply. It's for this connection: connecting again uses the server's Nickname setting.
     func changeNickname(to nick: String, on server: IRCServer) {
         let here = whereToShow(somethingAbout: nil, on: server)
-        guard connectionService.isRegistered(server.id), let client = connectionService.clients[server.id] else {
+        guard server.isConnected else {
             log("Not connected.", in: here)
             return
         }
@@ -335,12 +343,12 @@ final class ChatStore {
             log("Invalid nickname.", in: here)
             return
         }
-        client.send(.nick(nick))
+        connection(to: server).send(.nick(nick))
         log("Changing nick to \(nick)…", in: here)
     }
 
     func deleteServer(_ server: IRCServer) {
-        connectionService.disconnect(server)
+        connectionService.removeConnection(to: server)
         try! keychain.delete(for: server.id)
         servers.removeAll { $0.id == server.id }
         // Every log this server owned is going away; release their thumbnail state.
@@ -529,7 +537,7 @@ final class ChatStore {
     // MARK: - Connection Events
 
     /// Applies what a server said to the model. The connection's own ups and downs are
-    /// IRCConnectionService's, which has seen to its part already.
+    /// ServerConnection's, which has seen to its part already.
     private func handle(_ event: IRCEvent, on server: IRCServer) {
         switch event {
         case .registrationFailed, .disconnected, .pong:
@@ -578,7 +586,7 @@ final class ChatStore {
         server.replayCutoff.connectionRegistered()
         server.currentNick = nick
 
-        let statusText = server.displayAttempt > 0 ?
+        let statusText = server.reconnectAttempt > 0 ?
             "Reconnected as \(nick)" :
             "Registered as \(nick)"
         server.log.append(ChatMessage(time: Date(), text: statusText))
@@ -588,7 +596,7 @@ final class ChatStore {
             // Back into a channel we were in before the connection dropped: on iOS that's every
             // return from the background, and the log has the join from the first time.
             channel.isRejoining = channel.hasBeenJoined
-            connectionService.joinChannel(channel.name, key: channel.key, on: server)
+            connection(to: server).send(.join(channel.name, key: channel.key))
         }
     }
 
@@ -609,7 +617,7 @@ final class ChatStore {
     /// see it. Replies nobody here asked for go to the server log: the server's greeting, and
     /// answers to other clients on the same bouncer connection (see AnswerWindow).
     private func showReply(_ arguments: [String], isGreeting: Bool, on server: IRCServer) {
-        let answersUser = !isGreeting && answerWindows[server.id, default: AnswerWindow()].isAnswer()
+        let answersUser = !isGreeting && server.answerWindow.isAnswer()
         let destination = answersUser
             ? whereToShow(somethingAbout: arguments.first, on: server)
             : SidebarItem(server: server, kind: .server)
@@ -672,7 +680,7 @@ final class ChatStore {
         if isReplayOfLogged(message, for: destination, on: server) { return }
         switch destination {
         // Nothing to de-duplicate: lines this client sends never come back from the server
-        // (see IRCConnectionService.sendSingleLine); isFromMe ones were sent from elsewhere,
+        // (see ServerConnection.send); isFromMe ones were sent from elsewhere,
         // and mark what came before them read (countUnread). Nothing that arrives in front of
         // the user counts as unread.
         case .channel(let name):
@@ -791,7 +799,7 @@ final class ChatStore {
         // user asked for it with /topic, but not again on each rejoin after a reconnect.
         let newTopic = topic.isEmpty ? nil : topic
         let isNews = nick != nil || newTopic != channelObj.topic
-            || answerWindows[server.id, default: AnswerWindow()].isAnswer()
+            || server.answerWindow.isAnswer()
         channelObj.topic = newTopic
         guard isNews else { return }
         let logText = nick.map { "\($0) changed the topic to: \(topic)" } ?? "Topic: \(topic)"
@@ -813,7 +821,7 @@ final class ChatStore {
         // Update nick in PM conversations so messages go to the right target
         if let (pm, absorbed) = server.renamePrivateConversation(from: oldNick, to: newNick) {
             if let absorbed {
-                connectionService.redirectQueuedLines(from: absorbed.id, to: .privateConversation(pm), on: server)
+                connection(to: server).redirectLines(from: absorbed.id, to: .privateConversation(pm))
                 if selectedItemID == absorbed.id { selectedItemID = pm.id }
                 if isOnScreen(pm.id) { pm.unreadCount = 0 }
             }
@@ -862,7 +870,7 @@ extension ChatStore {
     func handleInputFromComposer(_ text: String) -> Bool {
         guard let selection = selectedItem else { return false }
         let server = selection.server
-        let client = connectionService.isRegistered(server.id) ? connectionService.clients[server.id] : nil
+        let connection = server.isConnected ? connection(to: server) : nil
         func feedback(_ text: String) { log(text, in: selection) }
 
         let input = MessageRouter.parse(text)
@@ -872,7 +880,7 @@ extension ChatStore {
         case .text, .me, .nowPlaying: selection.channel != nil
         default: false
         }
-        if !isChannelTalk { answerWindows[server.id, default: AnswerWindow()].userSent() }
+        if !isChannelTalk { server.answerWindow.userSent() }
 
         switch input {
         case .text(let body):
@@ -887,7 +895,7 @@ extension ChatStore {
             Task { await sendNowPlaying(to: selection) }
 
         case .join(let channels, let keys):
-            guard client != nil else { feedback("Not connected."); break }
+            guard connection != nil else { feedback("Not connected."); break }
             joinChannels(channels, keys: keys, on: server)
 
         case .part(let name):
@@ -904,14 +912,14 @@ extension ChatStore {
             changeNickname(to: nick, on: server)
 
         case .msg(let target, let message):
-            guard client != nil else { feedback("Not connected."); return false }
-            connectionService.sendMessageToTarget(message, targetName: target, from: server)
+            guard connection != nil else { feedback("Not connected."); return false }
+            say(message, to: target, on: server)
 
         case .query(let nick, let message):
             guard !IRCName.isChannel(nick) else { feedback("Usage: /query <nickname> [message]"); break }
             if let message {
-                guard client != nil else { feedback("Not connected."); return false }
-                connectionService.sendMessageToTarget(message, targetName: nick, from: server)
+                guard connection != nil else { feedback("Not connected."); return false }
+                say(message, to: nick, on: server)
             }
             openPrivateConversation(with: nick, on: server)
 
@@ -920,19 +928,19 @@ extension ChatStore {
 
         case .names:
             guard let channel = selection.channel else { feedback("Select a channel to list names."); break }
-            guard let client else { feedback("Not connected."); break }
-            client.send(.names(channel.name))
+            guard let connection else { feedback("Not connected."); break }
+            connection.send(.names(channel.name))
 
         case .topic(let newTopic):
             guard let channel = selection.channel else { feedback("Select a channel to set or view the topic."); break }
-            guard let client else { feedback("Not connected."); break }
+            guard let connection else { feedback("Not connected."); break }
             // With no new topic, this asks the server for the current one.
-            client.send(.topic(channel.name, newTopic))
+            connection.send(.topic(channel.name, newTopic))
 
         case .raw(let line):
-            guard let client else { feedback("Not connected."); break }
+            guard let connection else { feedback("Not connected."); break }
             // The server answers, or objects, in a reply.
-            if let message = IRCMessage(line) { client.send(message) }
+            if let message = IRCMessage(line) { connection.send(message) }
 
         case .usage(let command):
             switch command {
@@ -948,11 +956,20 @@ extension ChatStore {
         return true
     }
 
+    /// Says something to anyone, for `/msg` and `/query`: in the conversation with them, which
+    /// starts with it if there isn't one yet.
+    private func say(_ text: String, to name: String, on server: IRCServer) {
+        let target: MessageTarget = IRCName.isChannel(name)
+            ? .channel(server.getOrCreateChannel(named: name))
+            : .privateConversation(server.getOrCreatePrivateConversation(with: name))
+        connection(to: server).say(text.trimmingCharacters(in: .whitespaces), to: target)
+    }
+
     /// Sends a message (with `asAction`, a `/me`) to the selected conversation, or says why it
     /// can't go yet.
     private func send(_ text: String, asAction: Bool = false, to selection: SidebarItem) -> Bool {
         guard let target = sendTarget(for: selection) else { return false }
-        connectionService.sendMessage(text, asAction: asAction, to: target, from: selection.server)
+        connection(to: selection.server).say(text, asAction: asAction, to: target)
         return true
     }
 
@@ -962,7 +979,7 @@ extension ChatStore {
             log("Select a channel or private conversation first.", in: selection)
             return nil
         }
-        guard connectionService.isRegistered(selection.server.id) else {
+        guard selection.server.isConnected else {
             log("Not connected.", in: selection)
             return nil
         }

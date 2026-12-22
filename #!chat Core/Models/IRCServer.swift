@@ -29,12 +29,9 @@ final class IRCServer: Identifiable {
     var isConnected: Bool {
         connectionStatus == .connected
     }
-    /// Read-only mirror of the current reconnection attempt, for log/display only.
-    /// The source of truth for attempt counting and policy is ReconnectionPolicy;
-    /// IRCConnectionService sets this whenever it schedules a reconnect, and resets it to 0
-    /// once a connection proves stable (its first PONG), when the user connects, or on an
-    /// explicit disconnect.
-    var displayAttempt: Int = 0
+    /// Which attempt at bringing the connection back this is: 0 until it drops, and again once it
+    /// proves stable (the first PONG), or when the user connects or disconnects.
+    var reconnectAttempt: Int = 0
     /// Whether the app should bring this connection back by itself after a drop, a wake from
     /// sleep, or a network outage. Set when the user (or auto-connect on launch) connects;
     /// cleared by an explicit disconnect or a rejected registration.
@@ -42,6 +39,8 @@ final class IRCServer: Identifiable {
     /// Which lines a bouncer replays on connecting are in the logs from before. Not shown, so
     /// not observed.
     @ObservationIgnored var replayCutoff = ReplayCutoff()
+    /// Whether the server's replies answer what the user sent from here.
+    @ObservationIgnored var answerWindow = AnswerWindow()
     
     enum ConnectionStatus {
         case disconnected
