@@ -247,7 +247,7 @@ private struct MessageRow: View {
         }
     }
 
-    // The Mac's log colors: see LogTextView in the Mac app's ContentView.
+    // The Mac's log colors: see LogTextView in the Mac app.
     private static let myNickColor = Color(hue: 0.0, saturation: 0.75, brightness: 0.55)
     private static let otherNickColor = Color(hue: 0.13, saturation: 0.75, brightness: 0.55)
 

@@ -92,6 +92,20 @@ final class IRCServer: Identifiable {
         return pm
     }
 
+    /// Follows the rename of whoever a private conversation is with; nil when there's none. If
+    /// there's one with the new nick too, as when `alice_` gets `alice` back, that one goes into
+    /// this one: both would be sending to the same person.
+    func renamePrivateConversation(from oldNick: String, to newNick: String) -> (renamed: IRCPrivateConversation, absorbed: IRCPrivateConversation?)? {
+        guard let renamed = privateConversation(with: oldNick) else { return nil }
+        let absorbed = privateConversations.first { $0 !== renamed && IRCName.equal($0.nickname, newNick) }
+        renamed.nickname = newNick
+        if let absorbed {
+            renamed.absorb(absorbed)
+            privateConversations.removeAll { $0 === absorbed }
+        }
+        return (renamed, absorbed)
+    }
+
     // MARK: - Persistence
 
     func toRecord() -> IRCServerRecord {
@@ -113,7 +127,8 @@ final class IRCServer: Identifiable {
             return channel
         }
         // So are the private conversations, with what was said in them gone.
-        privateConversations = (r.privateConversations ?? []).map { IRCPrivateConversation(nickname: $0) }
+        // One each: earlier versions could save two with the same person.
+        for nickname in r.privateConversations ?? [] { _ = getOrCreatePrivateConversation(with: nickname) }
     }
 }
 

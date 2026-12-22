@@ -69,22 +69,27 @@ final class IRCConnectionService {
     /// Mac) only gives the server longer; it can't make a healthy connection look dead.
     private var unansweredPings: [UUID: Int] = [:]
 
-    // Message send queue (flood protection)
-    private var messageQueue: [QueuedLine] = []
-    private var queueTask: Task<Void, any Error>?
+    // Message send queues (flood protection). Each server has its own, as each has its own
+    // patience: a long paste to one doesn't hold up what's said on another.
+    private var sendQueues: [UUID: SendQueue] = [:]
     private let burstLimit = 5
     private let queueInterval: Duration = .milliseconds(500)
-    /// How far ahead of the clock the lines sent so far reach, at one `queueInterval` each.
-    /// Lines go out at once while that's within `burstLimit` intervals of now, so the
-    /// allowance for a burst comes back only as fast as the queue would have sent.
-    private var floodHorizon: ContinuousClock.Instant = .now
 
-    /// A line waiting its turn in the flood-protection queue.
+    private struct SendQueue {
+        var lines: [QueuedLine] = []
+        /// Sends the lines, one every `queueInterval`, while there are any.
+        var task: Task<Void, any Error>?
+        /// How far ahead of the clock the lines sent so far reach, at one `queueInterval` each.
+        /// Lines go out at once while that's within `burstLimit` intervals of now, so the
+        /// allowance for a burst comes back only as fast as the queue would have sent.
+        var floodHorizon: ContinuousClock.Instant = .now
+    }
+
+    /// A line waiting its turn in a server's queue.
     private struct QueuedLine {
         var text: String
         var isAction: Bool
         var target: MessageTarget
-        var server: IRCServer
     }
 
     // Reconnection handling
@@ -141,7 +146,9 @@ final class IRCConnectionService {
         for task in pingTasks.values {
             task.cancel()
         }
-        queueTask?.cancel()
+        for queue in sendQueues.values {
+            queue.task?.cancel()
+        }
         for task in reconnectTasks.values {
             task.cancel()
         }
@@ -231,7 +238,6 @@ final class IRCConnectionService {
             }
             tearDownConnection(for: serverID)
         }
-        clearMessageQueue()
     }
 
     /// Full per-server teardown for the "close everything now" paths (sleep, network
@@ -246,7 +252,7 @@ final class IRCConnectionService {
         pingTasks.removeValue(forKey: serverID)?.cancel()
         unansweredPings.removeValue(forKey: serverID)
         connectionTimeouts.removeValue(forKey: serverID)?.cancel()
-        removeQueuedLines { $0.server.id == serverID }
+        clearSendQueue(for: serverID)
 
         if let server = serverLookup?(serverID) {
             if [.connecting, .connected, .reconnecting].contains(server.connectionStatus) {
@@ -268,10 +274,11 @@ final class IRCConnectionService {
         }
     }
 
-    private func clearMessageQueue() {
-        queueTask?.cancel()
-        queueTask = nil
-        messageQueue.removeAll()
+    /// Forgets the lines still waiting to go to a server.
+    private func clearSendQueue(for serverID: UUID) {
+        sendQueues[serverID]?.task?.cancel()
+        sendQueues[serverID]?.task = nil
+        sendQueues[serverID]?.lines = []
     }
 
     // MARK: - Network Monitoring
@@ -349,7 +356,7 @@ final class IRCConnectionService {
         stopPingMonitoring(for: server)
         
         clients.removeValue(forKey: server.id)?.quit()
-        removeQueuedLines { $0.server.id == server.id }
+        clearSendQueue(for: server.id)
         leaveAllChannels(on: server)
         server.connectionStatus = .disconnected
         server.displayAttempt = 0
@@ -573,63 +580,63 @@ final class IRCConnectionService {
         onEvent(.logAppended(msg), server)
         // A failed write ends the connection, which arrives as a .disconnected event.
         client.send(isAction ? .action(to: target.name, text) : .privateMessage(to: target.name, text))
-        floodHorizon = max(floodHorizon, .now) + queueInterval
+        sendQueues[server.id, default: SendQueue()].floodHorizon = floodHorizon(for: server.id) + queueInterval
+    }
+
+    /// `SendQueue.floodHorizon`, or now, once the clock has caught up with it.
+    private func floodHorizon(for serverID: UUID) -> ContinuousClock.Instant {
+        max(sendQueues[serverID]?.floodHorizon ?? .now, .now)
     }
 
     /// Whether one more line can go out right now without outrunning the server's patience.
-    private var hasBurstAllowance: Bool {
-        max(floodHorizon, .now) + queueInterval <= ContinuousClock.now + queueInterval * burstLimit
+    private func hasBurstAllowance(for serverID: UUID) -> Bool {
+        floodHorizon(for: serverID) + queueInterval <= .now + queueInterval * burstLimit
     }
 
     private func enqueueLines(_ lines: [String], isAction: Bool, to target: MessageTarget, from server: IRCServer) {
         for line in lines {
             // Never ahead of lines already waiting: they'd arrive out of order.
-            if messageQueue.isEmpty, hasBurstAllowance {
+            if sendQueues[server.id]?.lines.isEmpty ?? true, hasBurstAllowance(for: server.id) {
                 sendSingleLine(line, isAction: isAction, to: target, from: server)
             } else {
-                messageQueue.append(QueuedLine(text: line, isAction: isAction, target: target, server: server))
+                sendQueues[server.id, default: SendQueue()].lines.append(QueuedLine(text: line, isAction: isAction, target: target))
             }
         }
 
-        if !messageQueue.isEmpty && queueTask == nil {
-            // Sends one queued line per interval until drainQueue() empties the queue and
-            // clears queueTask. Task.sleep only throws on cancellation, which ends the loop.
-            queueTask = Task { [weak self, queueInterval] in
+        if let queue = sendQueues[server.id], !queue.lines.isEmpty, queue.task == nil {
+            // Sends one queued line per interval until sendNextQueuedLine() empties the queue and
+            // clears its task. Task.sleep only throws on cancellation, which ends the loop.
+            sendQueues[server.id]?.task = Task { [weak self, queueInterval] in
                 while true {
                     try await Task.sleep(for: queueInterval)
                     try Task.checkCancellation()
                     guard let self else { return }
-                    self.drainQueue()
-                    if self.queueTask == nil { return }
+                    self.sendNextQueuedLine(on: server)
+                    if self.sendQueues[server.id]?.task == nil { return }
                 }
             }
         }
     }
 
     /// Forgets lines still waiting to go to a conversation that's being closed.
-    func cancelQueuedLines(to conversationID: UUID) {
-        removeQueuedLines { $0.target.id == conversationID }
+    func cancelQueuedLines(to conversationID: UUID, on server: IRCServer) {
+        sendQueues[server.id]?.lines.removeAll { $0.target.id == conversationID }
+        if sendQueues[server.id]?.lines.isEmpty ?? true { clearSendQueue(for: server.id) }
     }
 
-    private func removeQueuedLines(where shouldRemove: (QueuedLine) -> Bool) {
-        messageQueue.removeAll(where: shouldRemove)
-        if messageQueue.isEmpty { clearMessageQueue() }
+    /// Has lines still waiting to go to one conversation go to `target`, which has taken it in.
+    func redirectQueuedLines(from conversationID: UUID, to target: MessageTarget, on server: IRCServer) {
+        for (index, line) in (sendQueues[server.id]?.lines ?? []).enumerated() where line.target.id == conversationID {
+            sendQueues[server.id]?.lines[index].target = target
+        }
     }
 
-    private func drainQueue() {
-        guard !messageQueue.isEmpty else {
-            queueTask?.cancel()
-            queueTask = nil
-            return
+    private func sendNextQueuedLine(on server: IRCServer) {
+        if let line = sendQueues[server.id]?.lines.first {
+            sendQueues[server.id]?.lines.removeFirst()
+            sendSingleLine(line.text, isAction: line.isAction, to: line.target, from: server)
         }
-
-        let item = messageQueue.removeFirst()
-        sendSingleLine(item.text, isAction: item.isAction, to: item.target, from: item.server)
-
-        if messageQueue.isEmpty {
-            queueTask?.cancel()
-            queueTask = nil
-        }
+        if sendQueues[server.id]?.lines.isEmpty ?? true { clearSendQueue(for: server.id) }
     }
 
     /// Appends a status line to the server log and reports it — the shared

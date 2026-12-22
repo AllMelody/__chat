@@ -30,6 +30,11 @@ nonisolated enum IRCName {
         a.utf8.elementsEqual(b.utf8) { folded($0) == folded($1) }
     }
 
+    /// The one form that all names equal to `name` share, to look something up by.
+    static func folded(_ name: some StringProtocol) -> String {
+        String(decoding: name.utf8.map { folded($0) }, as: UTF8.self)
+    }
+
     /// `A`…`^` (0x41–0x5E: the letters plus `[\]^`) sit exactly 0x20 below their lowercase
     /// forms `a`…`~`.
     private static func folded(_ byte: UInt8) -> UInt8 {

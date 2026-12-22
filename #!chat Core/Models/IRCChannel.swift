@@ -113,4 +113,19 @@ final class IRCPrivateConversation: Identifiable {
             unreadCount += 1
         }
     }
+
+    /// Takes in what another conversation has, its lines among ours by time. Each log's own lines
+    /// keep their order, which isn't strictly by time: some are stamped by a bouncer's clock.
+    func absorb(_ other: IRCPrivateConversation) {
+        var theirs = other.log[...]
+        var merged: [ChatMessage] = []
+        for line in log {
+            let earlier = theirs.prefix { $0.time <= line.time }
+            merged += earlier
+            theirs = theirs.dropFirst(earlier.count)
+            merged.append(line)
+        }
+        log = merged + theirs
+        unreadCount += other.unreadCount
+    }
 }

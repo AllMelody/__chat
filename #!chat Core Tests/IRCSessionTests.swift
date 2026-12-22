@@ -377,6 +377,14 @@ struct IRCSessionTests {
                 [.names(channel: "&local", nicks: ["op"])])
     }
 
+    @Test func `Names are the channel's however the server spells it`() {
+        var session = session()
+        _ = session.handle(line(":srv 353 alice = #swift :@op"))
+        _ = session.handle(line(":srv 353 alice = #Swift :bob"))
+        #expect(session.handle(line(":srv 366 alice #SWIFT :End of /NAMES list.")).events ==
+                [.names(channel: "#SWIFT", nicks: ["op", "bob"])])
+    }
+
     @Test func `A channel with no visible members has an empty list`() {
         var session = session()
         #expect(session.handle(line(":srv 366 alice #secret :End of /NAMES list.")).events ==

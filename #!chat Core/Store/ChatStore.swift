@@ -260,7 +260,7 @@ final class ChatStore {
     }
 
     func closePrivateConversation(_ pm: IRCPrivateConversation, from server: IRCServer) {
-        connectionService.cancelQueuedLines(to: pm.id)
+        connectionService.cancelQueuedLines(to: pm.id, on: server)
         discardThumbnails(for: pm.log)
         server.privateConversations.removeAll { $0.id == pm.id }
         server.log.append(ChatMessage(time: Date(), text: "Closed conversation with \(pm.nickname)"))
@@ -286,7 +286,7 @@ final class ChatStore {
 
     /// Takes a channel off the sidebar, along with everything kept for it.
     private func remove(_ channel: IRCChannel, from server: IRCServer) {
-        connectionService.cancelQueuedLines(to: channel.id)
+        connectionService.cancelQueuedLines(to: channel.id, on: server)
         discardThumbnails(for: channel.log)
         server.channels.removeAll { $0.id == channel.id }
         persistServers()   // it's no longer one to join again
@@ -879,8 +879,12 @@ final class ChatStore {
         }
 
         // Update nick in PM conversations so messages go to the right target
-        if let pm = server.privateConversation(with: oldNick) {
-            pm.nickname = newNick
+        if let (pm, absorbed) = server.renamePrivateConversation(from: oldNick, to: newNick) {
+            if let absorbed {
+                connectionService.redirectQueuedLines(from: absorbed.id, to: .privateConversation(pm), on: server)
+                if selectedItemID == absorbed.id { selectedItemID = pm.id }
+                if isOnScreen(pm.id) { pm.unreadCount = 0 }
+            }
             pm.log.append(nickMessage)
         }
 

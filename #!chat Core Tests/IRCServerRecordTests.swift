@@ -50,6 +50,12 @@ struct IRCServerRecordTests {
         #expect(restored.privateConversations.allSatisfy { $0.log.isEmpty })
     }
 
+    @Test func `A private conversation saved twice comes back once`() {
+        let record = IRCServerRecord(id: UUID(), name: "n", host: "h", port: 6697, useTLS: true, autoConnectOnLaunch: false,
+                                     privateConversations: ["alice", "bob", "Alice"])
+        #expect(IRCServer(from: record).privateConversations.map(\.nickname) == ["alice", "bob"])
+    }
+
     @Test func `A server with no private conversations saves no list`() throws {
         let server = IRCServer(name: "n", host: "h", port: 6697, password: nil)
         let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(server.toRecord())) as? [String: Any])

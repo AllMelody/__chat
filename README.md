@@ -1,6 +1,6 @@
 # #!chat
 
-A native macOS IRC client built with SwiftUI and Network.framework.
+A native IRC client for the Mac and the iPhone, built with SwiftUI and Network.framework.
 
 ## Features
 
@@ -8,7 +8,7 @@ A native macOS IRC client built with SwiftUI and Network.framework.
 - Multiple servers, each with its own nickname
 - Channels and private messages; the channels you're in are joined again on the next launch
 - Auto-reconnect with backoff
-- Passwords stored in the macOS Keychain; SASL PLAIN login
+- Passwords stored in the Keychain; SASL PLAIN login
 - Inline image thumbnails, with animated GIFs playing in place
 - Flood-protected send queue
 - Multi-line composer with channel topics, nick completion (Tab) and history (↑/↓)
@@ -18,7 +18,7 @@ A native macOS IRC client built with SwiftUI and Network.framework.
 
 ## Building
 
-Open `#!chat.xcodeproj` in Xcode 26+ and Run. There are no third-party dependencies.
+Open `#!chat.xcodeproj` in Xcode 27+, choose the `#!chat Mac` or `#!chat iOS` scheme, and Run. There are no third-party dependencies.
 
 Debug builds keep the sandbox's incoming-connections entitlement, which only the unit tests use: they run a loopback IRC server inside the app. Release builds don't have it.
 

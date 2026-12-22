@@ -36,7 +36,8 @@ nonisolated struct IRCSession {
     private var messageOfTheDay = ""
     /// The server has finished greeting us: what it says from here on answers something.
     private var hasBeenGreeted = false
-    /// Members collected so far for channels whose NAMES reply is still arriving.
+    /// Members collected so far for channels whose NAMES reply is still arriving, by folded name:
+    /// a server can spell the channel one way in the list and another where it ends.
     private var pendingNames: [String: [String]] = [:]
 
     init(nickname: String, password: String?, usesSASL: Bool = false) {
@@ -187,12 +188,12 @@ nonisolated struct IRCSession {
             let nicks = parameters[parameters.count - 1].split(separator: " ")
                 .map { String($0.drop { Self.memberStatusPrefixes.contains($0) }) }
                 .filter { !$0.isEmpty }
-            pendingNames[parameters[parameters.count - 2], default: []] += nicks
+            pendingNames[IRCName.folded(parameters[parameters.count - 2]), default: []] += nicks
             return Output()
         case "366": // RPL_ENDOFNAMES <nick> <channel> :End of /NAMES list
             guard parameters.count >= 2 else { return Output() }
             let channel = parameters[1]
-            return Output(events: [.names(channel: channel, nicks: pendingNames.removeValue(forKey: channel) ?? [])])
+            return Output(events: [.names(channel: channel, nicks: pendingNames.removeValue(forKey: IRCName.folded(channel)) ?? [])])
 
         case "301": // RPL_AWAY <nick> <who> :<their away message>
             guard parameters.count >= 3 else { return otherReply(message) }

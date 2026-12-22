@@ -42,6 +42,7 @@ struct IRCNameTests {
     ])
     func `Equal under RFC 1459 case mapping`(a: String, b: String) {
         #expect(IRCName.equal(a, b))
+        #expect(IRCName.folded(a) == IRCName.folded(b))
     }
 
     @Test(arguments: [
@@ -52,6 +53,7 @@ struct IRCNameTests {
     ])
     func `Different names`(a: String, b: String) {
         #expect(!IRCName.equal(a, b))
+        #expect(IRCName.folded(a) != IRCName.folded(b))
     }
 
     @Test(arguments: ["#swift", "&local", "+modeless", "!safe"])
