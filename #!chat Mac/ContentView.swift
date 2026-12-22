@@ -10,9 +10,6 @@ struct ContentView: View {
     /// Bumped to ask the composer to take keyboard focus.
     @State private var composerFocusRequest = 0
 
-    private let rowHeight: CGFloat = 24
-    private let iconColWidth: CGFloat = 18
-    private let indentWidth: CGFloat = 14
     private var onePixel: CGFloat { 1 / (NSScreen.main?.backingScaleFactor ?? 2) }
 
     private func focusComposer() {
@@ -134,7 +131,7 @@ struct ContentView: View {
                 }
             }
             .listStyle(.plain)
-            .environment(\.defaultMinListRowHeight, rowHeight)
+            .environment(\.defaultMinListRowHeight, sidebarRowHeight)
         }, right: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -151,73 +148,19 @@ struct ContentView: View {
                             .padding(6)
                     }
                     ForEach(store.servers) { server in
-                        ServerRow(
-                            server: server,
-                            isSelected: store.selectedItemID == server.id,
-                            rowHeight: rowHeight,
-                            iconColWidth: iconColWidth,
-                            activeState: activeState,
-                            select: { store.selectedItemID = server.id },
-                            connect: {
-                                store.connect(server)
-                                store.selectedItemID = server.id
-                            },
-                            disconnect: {
-                                store.disconnect(server)
-                                store.selectedItemID = server.id
-                            },
-                            joinChannelPrompt: {
-                                store.pendingJoinServerID = server.id
-                                store.isPresentingJoinChannel = true
-                            },
-                            changeNickname: { store.requestNicknameChange(on: server) },
-                            editServer: {
-                                store.pendingEditServerID = server.id
-                                store.isPresentingEditServer = true
-                            },
-                            deleteServer: { store.requestDeletion(of: server) }
-                        )
+                        ServerRow(server: server)
                         separator()
-                        ForEach(server.channels) { ch in
-                            let item = SidebarItem(server: server, conversation: ch)
-                            ConversationRow(
-                                item: item,
-                                unreadCount: ch.unreadCount,
-                                wantsAttention: ch.mentionCount > 0,
-                                isDimmed: !ch.joined,
-                                isSelected: store.selectedItemID == ch.id,
-                                rowHeight: rowHeight,
-                                iconColWidth: iconColWidth,
-                                indentWidth: indentWidth,
-                                activeState: activeState,
-                                menuTitle: "Part Channel",
-                                select: { store.select(item) },
-                                menuAction: { store.closeConversation(item) }
-                            )
-                            if ch.id != server.channels.last?.id || !server.privateConversations.isEmpty { separator() }
-                        }
-                        ForEach(server.privateConversations) { pm in
-                            let item = SidebarItem(server: server, conversation: pm)
-                            ConversationRow(
-                                item: item,
-                                unreadCount: pm.unreadCount,
-                                wantsAttention: pm.unreadCount > 0,   // all of it was said to us
-                                isDimmed: false,
-                                isSelected: store.selectedItemID == pm.id,
-                                rowHeight: rowHeight,
-                                iconColWidth: iconColWidth,
-                                indentWidth: indentWidth,
-                                activeState: activeState,
-                                menuTitle: "Close Conversation",
-                                select: { store.select(item) },
-                                menuAction: { store.closeConversation(item) }
-                            )
-                            if pm.id != server.privateConversations.last?.id { separator() }
+                        ForEach(server.conversations) { conversation in
+                            ConversationRow(conversation: conversation, server: server)
+                            if conversation !== server.conversations.last { separator() }
                         }
                     }
                     Color.clear.frame(height: 12)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // For the rows, whichever macOS hands a split view's panes the environment.
+                .environment(store)
+                .environment(\.controlActiveState, activeState)
             }
             .contextMenu { Button("Add Server…") { store.isPresentingAddServer = true } }
         }, autosaveName: "RightPaneSplitHeight", isVertical: false)

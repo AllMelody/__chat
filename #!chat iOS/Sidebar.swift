@@ -27,7 +27,7 @@ struct SidebarView: View {
                             }
                     }
                     ForEach(server.conversations) { conversation in
-                        ConversationRow(item: SidebarItem(server: server, conversation: conversation), conversation: conversation)
+                        ConversationRow(conversation: conversation, server: server)
                             .tag(conversation.id)
                     }
                 }
@@ -101,8 +101,9 @@ private struct ServerRow: View {
 /// meant for us (a mention, a private message).
 private struct ConversationRow: View {
     @Environment(ChatStore.self) private var store
-    let item: SidebarItem
     let conversation: IRCConversation
+    let server: IRCServer
+    private var item: SidebarItem { SidebarItem(server: server, conversation: conversation) }
 
     var body: some View {
         Label {
