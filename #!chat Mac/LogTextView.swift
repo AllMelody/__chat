@@ -78,16 +78,19 @@ extension NSLayoutManager {
 /// the attachment under them isn't drawn (LogLayoutManager.drawGlyphs).
 private final class AnimatedThumbnailView: NSView {
     let file: URL
+    /// The pixels the frames are drawn for: the ones this view covers.
+    let pixelSize: CGSize
     private var loading: Task<Void, Never>?
     /// Whether the frames are on the layer, moving or paused.
     private(set) var isPlaying = false
 
-    init(file: URL, frame: NSRect, maxPixelSize: Int) {
+    init(file: URL, frame: NSRect, pixelSize: CGSize) {
         self.file = file
+        self.pixelSize = pixelSize
         super.init(frame: frame)
         wantsLayer = true
         loading = Task { [weak self] in
-            guard let frames = await AnimationFrames.load(from: file, maxPixelSize: maxPixelSize), let self else { return }
+            guard let frames = await AnimationFrames.load(from: file, filling: pixelSize, enlarging: true), let self else { return }
             layer?.add(frames.animation, forKey: "frames")
             isPlaying = true
             redrawAttachment()
@@ -121,8 +124,8 @@ struct LogTextView: NSViewRepresentable {
     let logVersion: Int
     let selectionToken: UUID?
     let messages: [ChatMessage]
-    let thumbnailsByMessage: [UUID: [MessageThumbnail]]
-    let showThumbnails: Bool
+    /// The pictures to show, by message ID.
+    let thumbnails: [UUID: [MessageThumbnail]]
     /// Whether animated thumbnails play. They stand still, where they were, while they don't:
     /// in a window that isn't the one in use, moving pictures are in the corner of the eye.
     let playsAnimatedThumbnails: Bool
@@ -142,8 +145,8 @@ struct LogTextView: NSViewRepresentable {
         weak var textView: NSTextView?
         weak var scrollView: NSScrollView?
         // Incremental rendering bookkeeping: the lines now in textStorage, in order, with the
-        // thumbnail fingerprint each was rendered with (to plan the next update from) and its
-        // length in the storage (to find where each one sits).
+        // thumbnails each was rendered with (to plan the next update from) and its length in
+        // the storage (to find where each one sits).
         var renderedLines: [LogUpdate.Line] = []
         var renderedLengths: [Int] = []
         /// Start of the day the storage was last fully rendered on. Timestamps leave the date
@@ -216,7 +219,10 @@ struct LogTextView: NSViewRepresentable {
                     let frame = layoutManager.attachmentFrame(forGlyphAt: layoutManager.glyphIndexForCharacter(at: range.location), origin: origin)
                     guard frame.intersects(visible) else { return }
 
-                    if let index = leftover.firstIndex(where: { $0.file == file }) {
+                    // On another screen, a thumbnail can have other pixels, and needs other frames.
+                    let scale = textView.window?.backingScaleFactor ?? 1
+                    let pixelSize = CGSize(width: frame.width * scale, height: frame.height * scale)
+                    if let index = leftover.firstIndex(where: { $0.file == file && $0.pixelSize == pixelSize }) {
                         let view = leftover.remove(at: index)
                         // Only a real move, which has the text drawn again where a playing one was
                         // and is: this runs after every drawing, and must not cause one each time.
@@ -227,9 +233,7 @@ struct LogTextView: NSViewRepresentable {
                         }
                         animatedThumbnails.append(view)
                     } else {
-                        // Frames with the pixels this screen shows the thumbnail in.
-                        let scale = textView.window?.backingScaleFactor ?? 1
-                        let view = AnimatedThumbnailView(file: file, frame: frame, maxPixelSize: Int(max(frame.width, frame.height) * scale))
+                        let view = AnimatedThumbnailView(file: file, frame: frame, pixelSize: pixelSize)
                         textView.addSubview(view)
                         view.isPaused = animatedThumbnailsArePaused
                         animatedThumbnails.append(view)
@@ -328,8 +332,7 @@ struct LogTextView: NSViewRepresentable {
         }
         coordinator.onFindBarClosed = onFindBarClosed
         coordinator.animatedThumbnailsArePaused = !playsAnimatedThumbnails
-        coordinator.findBarObservation
- = scroll.observe(\.isFindBarVisible, options: [.new]) { [weak coordinator] _, change in
+        coordinator.findBarObservation = scroll.observe(\.isFindBarVisible, options: [.new]) { [weak coordinator] _, change in
             guard change.newValue == false else { return }
             MainActor.assumeIsolated { coordinator?.onFindBarClosed() }
         }
@@ -438,7 +441,7 @@ struct LogTextView: NSViewRepresentable {
     /// trimmed off the front), which is what it takes to keep a reader's place.
     private func apply(messages: [ChatMessage], to textView: NSTextView, coordinator: Coordinator, forceFullRebuild: Bool) -> CGFloat? {
         guard let storage = textView.textStorage, let layoutManager = textView.layoutManager else { return nil }
-        let lines = messages.map { LogUpdate.Line(id: $0.id, thumbnails: thumbnailFingerprint(for: $0.id)) }
+        let lines = messages.map { LogUpdate.Line(id: $0.id, thumbnails: thumbnails[$0.id] ?? []) }
         let separator = NSAttributedString(string: "\n", attributes: Self.baseAttributes)
         var removedHeight: CGFloat = 0
 
@@ -496,17 +499,6 @@ struct LogTextView: NSViewRepresentable {
         return removedHeight
     }
 
-    /// Stable fingerprint of a message's thumbnails (count + how many images have loaded), so
-    /// that a thumbnail loading, or the preference to show them changing, renders its line again.
-    private func thumbnailFingerprint(for id: UUID) -> Int {
-        guard showThumbnails else { return 0 }
-        let arr = thumbnailsByMessage[id] ?? []
-        var fp = arr.count
-        let loaded = arr.count(where: { $0.image != nil })
-        fp = fp &* 31 &+ loaded
-        return fp
-    }
-
     /// Renders ONE message (time + nick/body or plain text + optional thumbnail block) WITHOUT
     /// a trailing inter-message newline. Shared by the full-rebuild and edit paths so the two
     /// produce byte-identical output for the same message.
@@ -546,7 +538,7 @@ struct LogTextView: NSViewRepresentable {
                                   range: NSRange(location: 0, length: combined.length))
         }
 
-        if showThumbnails, let thumbs = thumbnailsByMessage[msg.id], !thumbs.isEmpty {
+        if let thumbs = thumbnails[msg.id], !thumbs.isEmpty {
             combined.append(NSAttributedString(string: "\n", attributes: attrs))
             for (i, item) in thumbs.enumerated() {
                 let attachment = NSTextAttachment()

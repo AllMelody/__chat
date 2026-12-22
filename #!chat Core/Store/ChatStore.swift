@@ -8,7 +8,7 @@ import Observation
 final class ChatStore {
     // Services
     private let connectionService = IRCConnectionService()
-    private let imageCache = ImageCacheService()
+    private let thumbnailService = ThumbnailService()
     private let keychain = KeychainService()
     private let notificationService = NotificationService()
 
@@ -18,8 +18,8 @@ final class ChatStore {
     // Selection (server or channel id)
     var selectedItemID: UUID?
 
-    // Thumbnail data - stored here so @Observable triggers view updates
-    var messageThumbnails: [UUID: [MessageThumbnail]] = [:]
+    /// The pictures to show under messages, by message ID.
+    var messageThumbnails: [UUID: [MessageThumbnail]] { thumbnailService.thumbnails }
 
     // Bumped on every log mutation to guarantee view invalidation.
     // Works as a safety net when @Observable tracking breaks after sleep/wake.
@@ -82,12 +82,9 @@ final class ChatStore {
         }
         connectionService.onLogAppended = { [weak self] message in
             self?.noteLogsChanged()
-            if message.isPrivmsg { self?.scanMessageForThumbnails(message) }
+            if message.isPrivmsg { self?.addThumbnails(for: message) }
         }
         connectionService.servers = { [weak self] in self?.servers ?? [] }
-        imageCache.onThumbnailUpdated = { [weak self] messageID, thumbnails in
-            self?.messageThumbnails[messageID] = thumbnails
-        }
         notificationService.onSelectConversation = { [weak self] serverID, name in
             guard let self, let server = self.server(withID: serverID),
                   let item = self.conversation(named: name, on: server) else { return }
@@ -171,8 +168,14 @@ final class ChatStore {
 
     // MARK: - Thumbnails
 
-    private func scanMessageForThumbnails(_ message: ChatMessage) {
-        imageCache.scanMessageForThumbnails(message, showImageThumbnails: preferences?.showImageThumbnails ?? false)
+    private func addThumbnails(for message: ChatMessage) {
+        if preferences?.showImageThumbnails ?? false { thumbnailService.addThumbnails(for: message) }
+    }
+
+    /// Lets go of the pictures of messages that left a log: trimmed past the cap, or removed
+    /// along with their channel, private conversation or server.
+    private func discardThumbnails(for messages: [ChatMessage]) {
+        thumbnailService.discardThumbnails(for: messages.map(\.id))
     }
     
     // MARK: - Connection Management
@@ -485,17 +488,6 @@ final class ChatStore {
         noteLogsChanged()
     }
 
-    /// Drops per-message thumbnail state — both the @Observable mirror driving the views and
-    /// the copy inside ImageCacheService — for messages that left a log (trimmed past the cap,
-    /// or removed along with their channel/PM/server).
-    private func discardThumbnails(for messages: [ChatMessage]) {
-        guard !messages.isEmpty else { return }
-        for message in messages {
-            messageThumbnails.removeValue(forKey: message.id)
-        }
-        imageCache.discardThumbnails(for: messages.map(\.id))
-    }
-
     // MARK: - Persistence
     
     private let serversPersistenceKey = "PersistedServers.v1"
@@ -698,7 +690,7 @@ final class ChatStore {
         case .channel(let name):
             let channel = server.getOrCreateChannel(named: name)
             channel.log.append(message)
-            scanMessageForThumbnails(message)
+            addThumbnails(for: message)
             if message.isHighlight {
                 notify("\(message.senderNick ?? "Someone") mentioned you in \(channel.name)", about: message,
                        in: SidebarItem(server: server, kind: .channel(channel)))
@@ -709,7 +701,7 @@ final class ChatStore {
         case .privateConversation(let peer):
             let pm = server.getOrCreatePrivateConversation(with: peer)
             pm.log.append(message)
-            scanMessageForThumbnails(message)
+            addThumbnails(for: message)
             // A private message is meant for us, so every one is worth a notification.
             if !message.isFromMe {
                 notify("Message from \(peer)", about: message, in: SidebarItem(server: server, kind: .privateConversation(pm)))

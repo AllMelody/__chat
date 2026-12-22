@@ -21,10 +21,11 @@ nonisolated struct AnimationFrames {
     /// show softer. Enough for about 100 frames at the Mac log's size on a 2x screen.
     static let memoryBudget = 48 * 1024 * 1024
 
-    /// The frames of the GIF in `file`, no bigger than `maxPixelSize` either way, see-through
-    /// where the GIF is. Nil if they can't be had, or if the task is cancelled first.
+    /// The frames of the GIF in `file`, to fill `room`, in pixels, and see-through where the GIF
+    /// is. A smaller GIF keeps its own size unless `enlarging`, for the layer to stretch: that's
+    /// softer, but takes less memory. Nil if they can't be had, or if the task is cancelled first.
     @concurrent
-    static func load(from file: URL, maxPixelSize: Int) async -> AnimationFrames? {
+    static func load(from file: URL, filling room: CGSize, enlarging: Bool) async -> AnimationFrames? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 1, let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -32,52 +33,54 @@ nonisolated struct AnimationFrames {
               let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
 
         // A thumbnail of each frame is the whole picture at that point: ImageIO puts together
-        // the frames before it, which a GIF's frame only records the changes from.
+        // the frames before it, which a GIF's frame only records the changes from. It's as big as
+        // the GIF, to be scaled once, by the drawing.
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixelSize(width: width, height: height, frames: count, atMost: maxPixelSize)
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height)
         ]
+        let gif = CGSize(width: width, height: height)
+        let size = pixelSize(frames: count, filling: enlarging || room.width < gif.width ? room : gif)
         var surfaces: [IOSurface] = []
         var durations: [Double] = []
         for index in 0..<count {
             guard !Task.isCancelled,
                   let frame = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary),
-                  let surface = surface(drawing: frame) else { return nil }
+                  let surface = surface(drawing: frame, size: size) else { return nil }
             surfaces.append(surface)
             // ImageIO's delay is the browsers': a GIF asking for 10 ms or less gets 100.
-            let gif = (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-            durations.append(gif?[kCGImagePropertyGIFDelayTime] as? Double ?? 0.1)
+            let timing = (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            durations.append(timing?[kCGImagePropertyGIFDelayTime] as? Double ?? 0.1)
         }
         return AnimationFrames(surfaces: surfaces, durations: durations)
     }
 
-    /// The longest side to draw the frames of a `width` × `height` animation at: `maxPixelSize`,
-    /// or the animation's own size if that's smaller, or smaller still, to fit the budget.
-    static func pixelSize(width: Int, height: Int, frames: Int, atMost maxPixelSize: Int) -> Int {
-        let longest = min(max(width, height), maxPixelSize)
-        let scale = Double(longest) / Double(max(width, height))
-        let bytes = Double(width) * scale * Double(height) * scale * 4 * Double(frames)
-        guard bytes > Double(memoryBudget) else { return longest }
-        return max(1, Int(Double(longest) * (Double(memoryBudget) / bytes).squareRoot()))
+    /// The size to draw that many frames at: exactly the `room` they fill, since a layer that has
+    /// to stretch them, if only by a pixel, blurs them; or smaller, to fit the budget.
+    static func pixelSize(frames: Int, filling room: CGSize) -> CGSize {
+        let scale = min(1, (Double(memoryBudget) / (room.width * room.height * 4 * Double(frames))).squareRoot())
+        return CGSize(width: max(1, (room.width * scale).rounded(.down)), height: max(1, (room.height * scale).rounded(.down)))
     }
 
-    /// `frame` drawn into a surface of its own size.
-    private static func surface(drawing frame: CGImage) -> IOSurface? {
+    /// `frame` drawn into a surface of `size` pixels.
+    private static func surface(drawing frame: CGImage, size: CGSize) -> IOSurface? {
+        let width = Int(size.width), height = Int(size.height)
         // What a GIF's colors are in. A surface that doesn't say is shown in the screen's own
         // colors, which on a wide-gamut screen are more saturated than the still thumbnail's.
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let surface = IOSurface(properties: [.width: frame.width, .height: frame.height, .bytesPerElement: 4,
+        guard let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4,
                                                    .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
         surface.setAttachment(colorSpace.copyICCData()! as Data, forKey: kIOSurfaceICCProfile as String)
 
         surface.lock(options: [], seed: nil)
         defer { surface.unlock(options: [], seed: nil) }
-        guard let context = CGContext(data: surface.baseAddress, width: frame.width, height: frame.height, bitsPerComponent: 8,
+        guard let context = CGContext(data: surface.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: surface.bytesPerRow, space: colorSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }
         context.setBlendMode(.copy)
-        context.draw(frame, in: CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+        context.interpolationQuality = .high
+        context.draw(frame, in: CGRect(origin: .zero, size: size))
         return surface
     }
 

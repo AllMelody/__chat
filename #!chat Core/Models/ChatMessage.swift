@@ -38,8 +38,10 @@ struct ChatMessage: Identifiable, Equatable {
     }
 }
 
-struct MessageThumbnail {
-    let url: String
+/// A picture a message links to, for the log to show under it.
+nonisolated struct MessageThumbnail: Equatable {
+    /// The link, which the picture opens.
+    let url: URL
     /// Nil until it has loaded. Up to 600 pixels either way; each log fits it to its own size.
     var image: CGImage?
     /// The cached file of an animated GIF, of which `image` is the first frame, for the log to play.

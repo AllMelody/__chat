@@ -303,8 +303,7 @@ private struct ThumbnailView: View {
     private static let maxHeight: CGFloat = 280
 
     var body: some View {
-        // Thumbnails are made from links that were URLs already.
-        Link(destination: URL(string: thumbnail.url)!) {
+        Link(destination: thumbnail.url) {
             if let image = thumbnail.image {
                 Image(decorative: image, scale: 1)
                     .resizable()
@@ -334,7 +333,7 @@ private struct ThumbnailView: View {
         .task(id: animationToPlay) {
             frames = nil
             guard let file = animationToPlay, let image = thumbnail.image else { return }
-            let loaded = await AnimationFrames.load(from: file, maxPixelSize: pixelSize(of: image))
+            let loaded = await AnimationFrames.load(from: file, filling: pixelSize(of: image), enlarging: false)
             guard !Task.isCancelled else { return }   // gone from the log meanwhile
             frames = loaded
         }
@@ -345,12 +344,12 @@ private struct ThumbnailView: View {
         playsAnimatedImages ? thumbnail.animation : nil
     }
 
-    /// The longest side, in this screen's pixels, of the most room a thumbnail shaped like
-    /// `image` takes. Frames are drawn that big, or as big as the GIF if it's smaller.
-    private func pixelSize(of image: CGImage) -> Int {
+    /// The most room, in this screen's pixels, that a thumbnail shaped like `image` takes. Frames
+    /// are drawn that big, or as big as the GIF if it's smaller.
+    private func pixelSize(of image: CGImage) -> CGSize {
         let width = CGFloat(image.width), height = CGFloat(image.height)
-        let scale = min(Self.maxWidth / width, Self.maxHeight / height)
-        return Int((max(width, height) * scale * displayScale).rounded(.up))
+        let scale = min(Self.maxWidth / width, Self.maxHeight / height) * displayScale
+        return CGSize(width: (width * scale).rounded(.up), height: (height * scale).rounded(.up))
     }
 }
 

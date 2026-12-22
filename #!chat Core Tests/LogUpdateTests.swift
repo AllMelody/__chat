@@ -5,9 +5,9 @@ import Testing
 struct LogUpdateTests {
     private let ids = (0..<6).map { _ in UUID() }
 
-    /// The log lines with these numbers; `thumbnails` gives the fingerprints that aren't 0.
-    private func lines(_ numbers: [Int], thumbnails: [Int: Int] = [:]) -> [LogUpdate.Line] {
-        numbers.map { LogUpdate.Line(id: ids[$0], thumbnails: thumbnails[$0] ?? 0) }
+    /// The log lines with these numbers, the one numbered `withThumbnail` with a picture under it.
+    private func lines(_ numbers: [Int], withThumbnail: Int? = nil) -> [LogUpdate.Line] {
+        numbers.map { LogUpdate.Line(id: ids[$0], thumbnails: $0 == withThumbnail ? [MessageThumbnail(url: URL(string: "https://example.com/a.png")!)] : []) }
     }
 
     @Test func `Nothing new, nothing to do`() {
@@ -25,10 +25,10 @@ struct LogUpdateTests {
     }
 
     @Test func `A line whose thumbnails changed is rendered again, where it is`() {
-        #expect(LogUpdate.plan(from: lines([0, 1, 2]), to: lines([0, 1, 2], thumbnails: [1: 31])) ==
+        #expect(LogUpdate.plan(from: lines([0, 1, 2]), to: lines([0, 1, 2], withThumbnail: 1)) ==
                 .edit(dropped: 0, changed: [1], appendFrom: 3))
         // Indexes are into the new list.
-        #expect(LogUpdate.plan(from: lines([0, 1, 2]), to: lines([1, 2, 3], thumbnails: [2: 31])) ==
+        #expect(LogUpdate.plan(from: lines([0, 1, 2]), to: lines([1, 2, 3], withThumbnail: 2)) ==
                 .edit(dropped: 1, changed: [1], appendFrom: 2))
     }
 

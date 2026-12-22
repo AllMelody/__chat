@@ -7,10 +7,10 @@ import Foundation
 /// of the rendered text, which, unlike rendering it all again, costs little and leaves the
 /// reader's selection and place alone.
 nonisolated enum LogUpdate: Equatable {
-    /// A rendered line: its message, and a fingerprint of the thumbnails drawn under it.
+    /// A rendered line: its message, and the thumbnails drawn under it.
     struct Line: Equatable {
         var id: UUID
-        var thumbnails: Int
+        var thumbnails: [MessageThumbnail] = []
     }
 
     /// What's rendered is current.
