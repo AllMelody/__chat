@@ -165,6 +165,24 @@ struct IRCSessionTests {
         #expect(session.handle(line(":srv CAP * ACK :server-time znc.in/self-message")).replies.map(\.wireFormat) == ["CAP END"])
     }
 
+    /// The lines ZNC 1.10.3 sends.
+    @Test func `Registers with ZNC as it answers CAP LS 302`() {
+        let offer = ":irc.znc.in CAP unknown-nick LS :batch cap-notify chghost echo-message invite-notify message-tags multi-prefix "
+            + "sasl=* server-time userhost-in-names znc.in/batch znc.in/self-message znc.in/server-time-iso"
+        var session = session(registered: false)
+        #expect(session.handle(line(offer)).replies.map(\.wireFormat) == ["CAP REQ :server-time znc.in/self-message"])
+        let ack = "@time=2026-12-22T01:01:35.334Z :irc.znc.in CAP me ACK :server-time znc.in/self-message"
+        #expect(session.handle(line(ack)) == .init(replies: [.capabilityEnd()]))
+        #expect(session.handle(line("@time=2026-12-22T01:01:35.400Z :irc.test 001 alice :Welcome")).events == [.registered(nickname: "alice")])
+
+        // `sasl=*` is no mechanism at all, until its saslplainauth module is loaded.
+        var withSASL = IRCSession(nickname: "alice", password: "secret", usesSASL: true)
+        #expect(withSASL.handle(line(offer)).events == [.registrationFailed(reason: "The server doesn't offer SASL PLAIN authentication")])
+        withSASL = IRCSession(nickname: "alice", password: "secret", usesSASL: true)
+        #expect(withSASL.handle(line(offer.replacing("sasl=*", with: "sasl=PLAIN"))).replies.map(\.wireFormat) ==
+                ["CAP REQ :server-time znc.in/self-message sasl"])
+    }
+
     @Test func `NAK also ends negotiation`() {
         var session = session(registered: false)
         _ = session.handle(line(":srv CAP * LS :server-time"))

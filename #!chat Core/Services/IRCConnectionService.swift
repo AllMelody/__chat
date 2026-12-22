@@ -6,59 +6,18 @@ import UIKit
 import Foundation
 import Network
 
-/// Owns one IRCClient per connected server, and reports what happens on each to its owner
-/// as `Event`s. Everything here, including IRCClient's events and all IRCServer model
-/// mutation, runs on the main actor.
+/// Keeps servers connected. It owns an IRCClient for each, and all there is to a connection's
+/// life: its status, timeouts, keep-alive, retries, and the lines waiting to go out. What the
+/// server says it passes on as it came. Everything here, including IRCClient's events and all
+/// IRCServer model mutation, runs on the main actor.
 final class IRCConnectionService {
-    /// What the service reports about one of its servers.
-    enum Event {
-        /// A line was added to one of the server's logs: a message we sent, a status line, or
-        /// a failure to send.
-        case logAppended(ChatMessage)
-        /// A line arrived for the server log, a channel, or a private conversation.
-        case messageReceived(ChatMessage, IncomingTarget)
-        /// A NOTICE from `sender` (nil when the server sent it without a source), to us or,
-        /// with `channel`, to a channel.
-        case notice(sender: String?, channel: String?, text: String, time: Date?)
-        /// The server accepted us under `nick`.
-        case registered(nick: String)
-        /// The connection ended before registration completed: it was refused, cut off, or
-        /// turned down by the server.
-        case registrationFailed(reason: String)
-        /// A registered connection ended.
-        case disconnected(reason: String)
-        /// Our own nickname changed.
-        case nicknameChanged(String)
-        /// The server refused something we sent. `subject` is the channel, nick or command
-        /// it's about, when the reply names one.
-        case errorReply(subject: String?, text: String)
-        /// The server said something else in reply: the answer to a command like WHOIS, or,
-        /// with `isGreeting`, part of what it tells everyone who connects. The first of
-        /// `arguments` is often the channel or nick it's about.
-        case reply(arguments: [String], isGreeting: Bool)
-        case joined(channel: String, nick: String, isSelf: Bool)
-        case parted(channel: String, nick: String, reason: String?, isSelf: Bool)
-        /// `nick` was removed from `channel` by `kicker` (nil when the server did it).
-        case kicked(channel: String, nick: String, kicker: String?, reason: String?, isSelf: Bool)
-        /// Someone else changed their nickname. (Ours is `nicknameChanged`.)
-        case nickChanged(from: String, to: String)
-        case quit(nick: String, reason: String?)
-        /// The channel topic: the current one when joining (`setBy` nil), or a change.
-        case topic(channel: String, topic: String, setBy: String?)
-        /// Everyone in a channel, without their status prefixes.
-        case names(channel: String, nicks: [String])
-        /// Modes changed on `target`, a channel or ourselves, by `setter` (nil when unnamed).
-        case modeChanged(target: String, modes: String, setter: String?)
-        /// `sender` invited us to `channel`.
-        case invited(channel: String, sender: String)
-    }
-
-    /// Receives every event, in order, with the server it concerns.
-    var onEvent: (Event, IRCServer) -> Void = { _, _ in }
-    /// Called when the connections that were closed can come back: after a wake from sleep (on
-    /// iOS, a return from the background that outlasted the connections), or when the network
-    /// returns after an outage. The time to reconnect servers that should be connected.
-    var onCanReconnect: () -> Void = {}
+    /// Receives every event from every server, in order, once the service has done its own part.
+    var onEvent: (IRCEvent, IRCServer) -> Void = { _, _ in }
+    /// Called when the service has added a line to a log: one we sent, a failure to send, or how
+    /// a connection is doing.
+    var onLogAppended: (ChatMessage) -> Void = { _ in }
+    /// Every server there is, connected or not. Must be set before connecting.
+    var servers: () -> [IRCServer] = { [] }
 
     // Clients and connection state
     private(set) var clients: [UUID: IRCClient] = [:]
@@ -102,16 +61,9 @@ final class IRCConnectionService {
     // Default nick
     private let defaultNick = "Guest\(Int.random(in: 1000...9999))"
 
-    /// When true, every line received from a server is echoed to its server log as a "RECV:"
-    /// line. Off by default; mirrored from AppPreferences at launch and when toggled.
-    var debugRawServerLog = false
-
-    // Server lookup for client events and teardown, which only know a server's ID
-    private var serverLookup: ((UUID) -> IRCServer?)?
-
-    /// Configure the server lookup closure. Must be called before connecting.
-    func configureServerLookup(_ lookup: @escaping (UUID) -> IRCServer?) {
-        self.serverLookup = lookup
+    // For client events and teardown, which only know a server's ID
+    private func server(withID serverID: UUID) -> IRCServer? {
+        servers().first { $0.id == serverID }
     }
 
     #if os(macOS)
@@ -127,7 +79,10 @@ final class IRCConnectionService {
     private var closedInBackground = false
     #endif
 
-    init() {
+    /// Tests pass false: how this computer's network is doing, or whether it sleeps, is nothing
+    /// to a server on the loopback interface.
+    init(followsSystem: Bool = true) {
+        guard followsSystem else { return }
         setupNetworkMonitoring()
         #if os(macOS)
         setupSleepWakeMonitoring()
@@ -161,22 +116,13 @@ final class IRCConnectionService {
         let center = NSWorkspace.shared.notificationCenter
 
         sleepObserver = center.addObserver(of: NSWorkspace.shared, for: NSWorkspace.WillSleepMessage.self) { [weak self] _ in
-            self?.handleSleep()
+            // No waiting for server responses before the system sleeps: just close the sockets.
+            self?.suspendConnections(reason: "Going to sleep")
         }
 
         wakeObserver = center.addObserver(of: NSWorkspace.shared, for: NSWorkspace.DidWakeMessage.self) { [weak self] _ in
-            self?.handleWake()
+            self?.reconnectServers()
         }
-    }
-
-    private func handleSleep() {
-        // No waiting for server responses before the system sleeps: just close the sockets.
-        suspendConnections(reason: "Going to sleep")
-    }
-
-    private func handleWake() {
-        // After waking, reconnect all servers that should auto-reconnect.
-        onCanReconnect()
     }
     #else
     // MARK: - Background Monitoring
@@ -217,7 +163,7 @@ final class IRCConnectionService {
         endBackgroundTask()
         if closedInBackground {
             closedInBackground = false
-            onCanReconnect()
+            reconnectServers()
         }
     }
 
@@ -229,14 +175,20 @@ final class IRCConnectionService {
     #endif
 
     /// Drops every connection, and any retry waiting to happen, until the Mac wakes (the app
-    /// returns, on iOS) or the network returns; `onCanReconnect` then brings back the
-    /// servers that should be connected.
+    /// returns, on iOS) or the network returns, and `reconnectServers` brings them back.
     private func suspendConnections(reason: String) {
         for serverID in Set(clients.keys).union(reconnectTasks.keys) {
-            if let server = serverLookup?(serverID) {
+            if let server = server(withID: serverID) {
                 logToServer(reason, on: server)
             }
             tearDownConnection(for: serverID)
+        }
+    }
+
+    /// Connects the servers that should be connected and aren't.
+    private func reconnectServers() {
+        for server in servers() where server.shouldAutoReconnect && [.disconnected, .connectionTimeout].contains(server.connectionStatus) {
+            connect(server)
         }
     }
 
@@ -254,7 +206,7 @@ final class IRCConnectionService {
         connectionTimeouts.removeValue(forKey: serverID)?.cancel()
         clearSendQueue(for: serverID)
 
-        if let server = serverLookup?(serverID) {
+        if let server = server(withID: serverID) {
             if [.connecting, .connected, .reconnecting].contains(server.connectionStatus) {
                 server.connectionStatus = .disconnected
             }
@@ -294,27 +246,28 @@ final class IRCConnectionService {
                 if path.status == .satisfied {
                     if self.isOffline {
                         self.isOffline = false
-                        self.handleNetworkRestored()
+                        self.reconnectServers()
                     }
                 } else {
                     self.isOffline = true
-                    self.handleNetworkLoss()
+                    self.suspendConnections(reason: "Network unavailable")
                 }
             }
         }
     }
 
-    private func handleNetworkLoss() {
-        suspendConnections(reason: "Network unavailable")
-    }
-
-    private func handleNetworkRestored() {
-        onCanReconnect()
-    }
-
     // MARK: - Connection Management
-    
+
+    /// Connects at the user's request (or for auto-connect on launch, or once a connection that
+    /// was closed can come back), which also makes the server eligible for automatic reconnects,
+    /// with their pauses starting over.
     func connect(_ server: IRCServer) {
+        server.shouldAutoReconnect = true
+        resetReconnectionAttempts(for: server)
+        openConnection(to: server)
+    }
+
+    private func openConnection(to server: IRCServer) {
         guard server.connectionStatus != .connecting && server.connectionStatus != .connected else {
             return
         }
@@ -389,7 +342,7 @@ final class IRCConnectionService {
         }
     }
     
-    func cancelConnectionTimeout(for server: IRCServer) {
+    private func cancelConnectionTimeout(for server: IRCServer) {
         connectionTimeouts.removeValue(forKey: server.id)?.cancel()
     }
     
@@ -400,18 +353,16 @@ final class IRCConnectionService {
         logToServer("Connection to \(server.name) timed out", on: server)
         server.connectionStatus = .connectionTimeout
         tearDownConnection(for: server.id)
-
-        // Attempt reconnection if enabled
-        if server.shouldAutoReconnect {
-            scheduleReconnection(for: server)
-        }
+        scheduleReconnection(for: server)
     }
     
     /// Retries the connection as the reconnection policy says: the first attempt right away,
-    /// later ones after longer and longer pauses, until one works or the user cancels. The
+    /// later ones after longer and longer pauses, until one works or the user cancels. Does
+    /// nothing for a server that isn't to be brought back (IRCServer.shouldAutoReconnect). The
     /// connect itself always runs as a task of its own, so it never starts in the middle of
     /// handling whatever ended the previous connection.
-    func scheduleReconnection(for server: IRCServer) {
+    private func scheduleReconnection(for server: IRCServer) {
+        guard server.shouldAutoReconnect else { return }
         cancelReconnection(for: server.id)
         // Retrying without a network would only lengthen the pauses. The network's return
         // reconnects the server instead.
@@ -420,7 +371,7 @@ final class IRCConnectionService {
         let (attempt, delay) = reconnection.nextAttempt(for: server.id)
         server.connectionStatus = .reconnecting
         server.displayAttempt = attempt
-        // An immediate retry is announced by connect() alone.
+        // An immediate retry is announced by openConnection() alone.
         if delay > .zero {
             let pause = delay.formatted(.units(allowed: [.minutes, .seconds], width: .wide))
             logToServer("Reconnecting to \(server.name) in \(pause)… (attempt \(attempt))", on: server)
@@ -433,7 +384,7 @@ final class IRCConnectionService {
             try Task.checkCancellation()
             guard let self else { return }
             self.reconnectTasks[server.id] = nil
-            self.connect(server)
+            self.openConnection(to: server)
         }
     }
 
@@ -441,12 +392,12 @@ final class IRCConnectionService {
         reconnectTasks.removeValue(forKey: serverID)?.cancel()
     }
 
-    func resetReconnectionAttempts(for server: IRCServer) {
+    private func resetReconnectionAttempts(for server: IRCServer) {
         reconnection.reset(for: server.id)
         server.displayAttempt = 0
     }
     
-    func startPingMonitoring(for server: IRCServer) {
+    private func startPingMonitoring(for server: IRCServer) {
         stopPingMonitoring(for: server)
         unansweredPings[server.id] = 0
 
@@ -490,10 +441,7 @@ final class IRCConnectionService {
 
         logToServer("Connection to \(server.name) lost (ping timeout)", on: server)
         tearDownConnection(for: server.id)
-
-        if server.shouldAutoReconnect {
-            scheduleReconnection(for: server)
-        }
+        scheduleReconnection(for: server)
     }
 
     // MARK: - Channel Operations
@@ -577,7 +525,7 @@ final class IRCConnectionService {
         case .channel(let channel): channel.log.append(msg)
         case .privateConversation(let pm): pm.log.append(msg)
         }
-        onEvent(.logAppended(msg), server)
+        onLogAppended(msg)
         // A failed write ends the connection, which arrives as a .disconnected event.
         client.send(isAction ? .action(to: target.name, text) : .privateMessage(to: target.name, text))
         sendQueues[server.id, default: SendQueue()].floodHorizon = floodHorizon(for: server.id) + queueInterval
@@ -644,7 +592,7 @@ final class IRCConnectionService {
     private func logToServer(_ text: String, on server: IRCServer) {
         let msg = ChatMessage(time: Date(), text: text)
         server.log.append(msg)
-        onEvent(.logAppended(msg), server)
+        onLogAppended(msg)
     }
 
     private func handleSendFailure(for server: IRCServer, target: MessageTarget? = nil, reason: String) {
@@ -660,7 +608,7 @@ final class IRCConnectionService {
             server.log.append(msg)
         }
 
-        onEvent(.logAppended(msg), server)
+        onLogAppended(msg)
     }
     
     // MARK: - Helper Methods
@@ -672,121 +620,52 @@ final class IRCConnectionService {
 
     // MARK: - Client Events
 
-    /// Applies one event from a server's IRCClient. Clients report on the main actor, in
-    /// order, and go quiet once closed, so every event here is from the live connection.
+    /// Does the connection's part of one event from a server's IRCClient, and passes it on.
+    /// Clients report on the main actor, in order, and go quiet once closed, so every event here
+    /// is from the live connection.
     private func handle(_ event: IRCEvent, from client: IRCClient, serverID: UUID) {
-        switch event {
-        case .lineReceived(let line):
-            if debugRawServerLog { logServerEvent("RECV: \(line)", for: serverID) }
+        guard let server = server(withID: serverID) else { return }
 
-        case .registered(let nick):
-            report(.registered(nick: nick), for: serverID)
+        switch event {
+        case .registered:
+            cancelConnectionTimeout(for: server)
+            server.connectionStatus = .connected
+            startPingMonitoring(for: server)
 
         case .registrationFailed(let reason):
             // The server turned us down (bad password, banned, no usable nickname): retrying
             // can't change its answer, so wait for the user to connect again.
-            serverLookup?(serverID)?.shouldAutoReconnect = false
-            registrationDidFail(for: serverID, reason: reason)
+            server.shouldAutoReconnect = false
+            connectionDidEnd(on: server, wasRegistered: false, reason: reason)
 
         case .disconnected(let reason):
-            if client.isRegistered {
-                connectionDidEnd(for: serverID, reason: reason)
-            } else {
-                registrationDidFail(for: serverID, reason: reason)
-            }
-
-        case .nicknameChanged(let nick):
-            report(.nicknameChanged(nick), for: serverID)
-
-        case .messageOfTheDay(let text):
-            logServerEvent("MOTD:\n\(text)", for: serverID)
+            connectionDidEnd(on: server, wasRegistered: client.isRegistered, reason: reason)
 
         case .pong:
             unansweredPings[serverID] = 0
             // The first keep-alive round trip, a minute after registering, is what makes a
-            // reconnect count as successful: the next drop is retried at once again.
-            if let server = serverLookup?(serverID), server.displayAttempt > 0 {
-                resetReconnectionAttempts(for: server)
-            }
+            // reconnect count as successful: the next drop is retried at once again. A server
+            // that drops us right after the welcome is redialed after longer and longer pauses.
+            if server.displayAttempt > 0 { resetReconnectionAttempts(for: server) }
 
-        case .errorReply(let subject, let text):
-            report(.errorReply(subject: subject, text: text), for: serverID)
-
-        case .reply(let arguments, let isGreeting):
-            report(.reply(arguments: arguments, isGreeting: isGreeting), for: serverID)
-
-        // Server time, when present, dates bouncer backlog to when it was originally sent.
-        case .channelMessage(let channel, let message):
-            let statusTarget = message.statusPrefix.map { "\($0)\(channel)" }
-            report(.messageReceived(chatMessage(message, statusTarget: statusTarget, nickname: client.nickname), .channel(channel)),
-                   for: serverID)
-
-        case .privateMessage(let peer, let message):
-            report(.messageReceived(chatMessage(message, nickname: client.nickname), .privateConversation(peer)), for: serverID)
-
-        case .notice(let sender, let channel, let text, let time):
-            report(.notice(sender: sender, channel: channel, text: text, time: time), for: serverID)
-
-        case .joined(let channel, let nick, let isSelf):
-            report(.joined(channel: channel, nick: nick, isSelf: isSelf), for: serverID)
-
-        case .parted(let channel, let nick, let reason, let isSelf):
-            report(.parted(channel: channel, nick: nick, reason: reason, isSelf: isSelf), for: serverID)
-
-        case .kicked(let channel, let nick, let kicker, let reason, let isSelf):
-            report(.kicked(channel: channel, nick: nick, kicker: kicker, reason: reason, isSelf: isSelf), for: serverID)
-
-        case .quit(let nick, let reason):
-            report(.quit(nick: nick, reason: reason), for: serverID)
-
-        case .nickChanged(let oldNick, let newNick):
-            report(.nickChanged(from: oldNick, to: newNick), for: serverID)
-
-        case .topic(let channel, let topic, let setBy):
-            report(.topic(channel: channel, topic: topic, setBy: setBy), for: serverID)
-
-        case .names(let channel, let nicks):
-            report(.names(channel: channel, nicks: nicks), for: serverID)
-
-        case .modeChanged(let target, let modes, let setter):
-            report(.modeChanged(target: target, modes: modes, setter: setter), for: serverID)
-
-        case .invited(let channel, let sender):
-            report(.invited(channel: channel, sender: sender), for: serverID)
+        default:
+            break
         }
-    }
 
-    /// The log entry for a received PRIVMSG. Someone else's message that mentions `nickname`
-    /// (ours) is a highlight.
-    private func chatMessage(_ message: IRCEvent.Message, statusTarget: String? = nil, nickname: String) -> ChatMessage {
-        ChatMessage(time: message.time ?? Date(), text: message.text, senderNick: message.sender, isPrivmsg: true,
-                    isFromMe: message.isOwn, isHighlight: !message.isOwn && Formatting.mentionsNick(nickname, in: message.text),
-                    isAction: message.isAction, statusTarget: statusTarget, hasServerTime: message.time != nil)
-    }
-
-    /// A server-log line reporting something the server said.
-    private func logServerEvent(_ text: String, for serverID: UUID) {
-        let message = ChatMessage(time: Date(), text: text)
-        report(.messageReceived(message, .server), for: serverID)
-    }
-
-    /// Reports `event` for the server with `serverID`, unless the server is gone.
-    private func report(_ event: Event, for serverID: UUID) {
-        guard let server = serverLookup?(serverID) else { return }
         onEvent(event, server)
     }
 
-    /// A registered connection ended: tidy up, and let the owner decide about reconnecting.
-    private func connectionDidEnd(for serverID: UUID, reason: String) {
-        tearDownConnection(for: serverID)
-        report(.disconnected(reason: reason), for: serverID)
-    }
-
-    /// The connection ended before registration completed: it was refused, cut off, or
-    /// turned down by the server.
-    private func registrationDidFail(for serverID: UUID, reason: String) {
-        tearDownConnection(for: serverID)
-        report(.registrationFailed(reason: reason), for: serverID)
+    /// A connection ended by itself: lost, or, before registration completed, refused, cut off
+    /// or turned down by the server.
+    private func connectionDidEnd(on server: IRCServer, wasRegistered: Bool, reason: String) {
+        tearDownConnection(for: server.id)
+        if wasRegistered {
+            server.connectionStatus = .connectionTimeout
+            logToServer("Connection to \(server.name) lost (\(reason))", on: server)
+        } else {
+            logToServer("Failed to connect to \(server.name) (\(reason))", on: server)
+        }
+        scheduleReconnection(for: server)
     }
 }
 
@@ -812,12 +691,4 @@ enum MessageTarget {
         case .privateConversation(let pm): pm.id
         }
     }
-}
-
-/// Where a message that arrives goes: the server's log, a channel's, or the private
-/// conversation with a nick.
-enum IncomingTarget {
-    case server
-    case channel(String)
-    case privateConversation(String)
 }

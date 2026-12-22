@@ -53,8 +53,7 @@ final class ChatStore {
     #endif
     
     // Preferences
-    weak var preferences: AppPreferences? { didSet { mirrorPreferencesToServices() } }
-    @ObservationIgnored private var preferencesMirrorTask: Task<Void, Never>?
+    weak var preferences: AppPreferences?
     @ObservationIgnored private var badgeTask: Task<Void, Never>?
     @ObservationIgnored private var conversationsSaveTask: Task<Void, Never>?
     @ObservationIgnored private var applicationObservers: [any NSObjectProtocol] = []
@@ -81,12 +80,11 @@ final class ChatStore {
         connectionService.onEvent = { [weak self] event, server in
             self?.handle(event, on: server)
         }
-        connectionService.onCanReconnect = { [weak self] in
-            self?.reconnectServers()
+        connectionService.onLogAppended = { [weak self] message in
+            self?.noteLogsChanged()
+            if message.isPrivmsg { self?.scanMessageForThumbnails(message) }
         }
-        connectionService.configureServerLookup { [weak self] serverID in
-            self?.servers.first { $0.id == serverID }
-        }
+        connectionService.servers = { [weak self] in self?.servers ?? [] }
         imageCache.onThumbnailUpdated = { [weak self] messageID, thumbnails in
             self?.messageThumbnails[messageID] = thumbnails
         }
@@ -171,21 +169,6 @@ final class ChatStore {
         }
     }
 
-    /// Keeps preference values that backing services mirror (currently the raw-traffic debug
-    /// log) in sync. Observations emits the current value first, then every change.
-    private func mirrorPreferencesToServices() {
-        preferencesMirrorTask?.cancel()
-        guard let preferences else { return }
-        let debugRawServerLog = Observations { [weak preferences] in
-            preferences?.debugRawServerLog ?? false
-        }
-        preferencesMirrorTask = Task { [weak self] in
-            for await value in debugRawServerLog {
-                self?.connectionService.debugRawServerLog = value
-            }
-        }
-    }
-    
     // MARK: - Thumbnails
 
     private func scanMessageForThumbnails(_ message: ChatMessage) {
@@ -194,11 +177,8 @@ final class ChatStore {
     
     // MARK: - Connection Management
     
-    /// Connects at the user's request (or for auto-connect on launch), which also makes the
-    /// server eligible for automatic reconnects, with their pauses starting over.
+    /// Connects at the user's request (or for auto-connect on launch).
     func connect(_ server: IRCServer) {
-        server.shouldAutoReconnect = true
-        connectionService.resetReconnectionAttempts(for: server)
         connectionService.connect(server)
     }
     
@@ -568,24 +548,24 @@ final class ChatStore {
     
     // MARK: - Connection Events
 
-    /// Applies one event from the connection service to the model.
-    private func handle(_ event: IRCConnectionService.Event, on server: IRCServer) {
+    /// Applies what a server said to the model. The connection's own ups and downs are
+    /// IRCConnectionService's, which has seen to its part already.
+    private func handle(_ event: IRCEvent, on server: IRCServer) {
         switch event {
-        case .logAppended(let message):
-            noteLogsChanged()
-            if message.isPrivmsg {
-                scanMessageForThumbnails(message)
-            }
-        case .messageReceived(let message, let target):
-            receive(message, for: target, on: server)
+        case .registrationFailed, .disconnected, .pong:
+            break   // nothing more to do
+        case .lineReceived(let line):
+            if preferences?.debugRawServerLog ?? false { log("RECV: \(line)", in: SidebarItem(server: server, kind: .server)) }
+        case .messageOfTheDay(let text):
+            log("MOTD:\n\(text)", in: SidebarItem(server: server, kind: .server))
+        case .channelMessage(let channel, let message):
+            receive(message, for: .channel(channel), on: server)
+        case .privateMessage(let peer, let message):
+            receive(message, for: .privateConversation(peer), on: server)
         case .notice(let sender, let channel, let text, let time):
             showNotice(text, from: sender, to: channel, time: time, on: server)
         case .registered(let nick):
             serverDidRegister(server, as: nick)
-        case .registrationFailed(let reason):
-            serverFailedToRegister(server, reason: reason)
-        case .disconnected(let reason):
-            serverDidDisconnect(server, reason: reason)
         case .nicknameChanged(let nick):
             serverDidChangeNick(server, to: nick)
         case .errorReply(let subject, let text):
@@ -613,30 +593,7 @@ final class ChatStore {
         }
     }
 
-    /// After a wake from sleep, a network outage, or (on iOS) a long time in the background,
-    /// reconnects the servers that should be connected.
-    private func reconnectServers() {
-        let disconnectedStates: [IRCServer.ConnectionStatus] = [.disconnected, .connectionTimeout]
-        for server in servers where server.shouldAutoReconnect && disconnectedStates.contains(server.connectionStatus) {
-            connect(server)
-        }
-    }
-
-    private func serverDidDisconnect(_ server: IRCServer, reason: String) {
-        connectionService.cancelConnectionTimeout(for: server)
-
-        server.connectionStatus = .connectionTimeout
-        server.log.append(ChatMessage(time: Date(), text: "Connection to \(server.name) lost (\(reason))"))
-        noteLogsChanged()
-
-        if server.shouldAutoReconnect {
-            connectionService.scheduleReconnection(for: server)
-        }
-    }
-
     private func serverDidRegister(_ server: IRCServer, as nick: String) {
-        connectionService.cancelConnectionTimeout(for: server)
-        server.connectionStatus = .connected
         // Before the channels are joined, which is when a bouncer replays them.
         server.replayCutoff.connectionRegistered()
         server.currentNick = nick
@@ -647,29 +604,11 @@ final class ChatStore {
         server.log.append(ChatMessage(time: Date(), text: statusText))
         noteLogsChanged()
 
-        // Reconnection attempts reset only once the connection proves stable (its first PONG,
-        // see IRCConnectionService), so a server that drops us right after the welcome is
-        // redialed after longer and longer pauses, not at once every time.
-        server.shouldAutoReconnect = true
-
         for channel in server.channels where !channel.wasKicked {
             // Back into a channel we were in before the connection dropped: on iOS that's every
             // return from the background, and the log has the join from the first time.
             channel.isRejoining = channel.hasBeenJoined
             connectionService.joinChannel(channel.name, key: channel.key, on: server)
-        }
-
-        connectionService.startPingMonitoring(for: server)
-    }
-
-    private func serverFailedToRegister(_ server: IRCServer, reason: String) {
-        connectionService.cancelConnectionTimeout(for: server)
-
-        server.log.append(ChatMessage(time: Date(), text: "Failed to connect to \(server.name) (\(reason))"))
-        noteLogsChanged()
-
-        if server.shouldAutoReconnect {
-            connectionService.scheduleReconnection(for: server)
         }
     }
 
@@ -741,13 +680,17 @@ final class ChatStore {
         noteLogsChanged()
     }
 
-    private func receive(_ message: ChatMessage, for target: IncomingTarget, on server: IRCServer) {
-        // Before anything else, so a replayed line doesn't reopen a closed private conversation.
-        if isReplayOfLogged(message, for: target, on: server) { return }
-        switch target {
-        case .server:
-            server.log.append(message)
+    /// Where a PRIVMSG goes: a channel, or the private conversation with a nick.
+    private enum MessageDestination {
+        case channel(String)
+        case privateConversation(String)
+    }
 
+    private func receive(_ received: IRCEvent.Message, for destination: MessageDestination, on server: IRCServer) {
+        let message = logEntry(for: received, in: destination, on: server)
+        // Before anything else, so a replayed line doesn't reopen a closed private conversation.
+        if isReplayOfLogged(message, for: destination, on: server) { return }
+        switch destination {
         // Nothing to de-duplicate: lines this client sends never come back from the server
         // (see IRCConnectionService.sendSingleLine); isFromMe ones were sent from elsewhere,
         // and mark what came before them read (countUnread). Nothing that arrives in front of
@@ -777,14 +720,23 @@ final class ChatStore {
         noteLogsChanged()
     }
 
+    /// The log entry for a received PRIVMSG. Someone else's that mentions our nickname is a
+    /// highlight. Server time, when present, dates bouncer backlog to when it was originally sent.
+    private func logEntry(for message: IRCEvent.Message, in destination: MessageDestination, on server: IRCServer) -> ChatMessage {
+        let mentionsUs = server.currentNick.map { Formatting.mentionsNick($0, in: message.text) } ?? false
+        let statusTarget: String? = if case .channel(let channel) = destination { message.statusPrefix.map { "\($0)\(channel)" } } else { nil }
+        return ChatMessage(time: message.time ?? Date(), text: message.text, senderNick: message.sender, isPrivmsg: true,
+                           isFromMe: message.isOwn, isHighlight: !message.isOwn && mentionsUs,
+                           isAction: message.isAction, statusTarget: statusTarget, hasServerTime: message.time != nil)
+    }
+
     /// Whether `message` is a bouncer's replay of a line the log has from before (ReplayCutoff),
     /// such as one of our own we logged as we sent it.
-    private func isReplayOfLogged(_ message: ChatMessage, for target: IncomingTarget, on server: IRCServer) -> Bool {
+    private func isReplayOfLogged(_ message: ChatMessage, for destination: MessageDestination, on server: IRCServer) -> Bool {
         guard message.hasServerTime else { return false }
         if server.replayCutoff.isReplay(message.time, isRegistered: server.isConnected) { return true }
         guard message.isFromMe else { return false }
-        let log: [ChatMessage]? = switch target {
-        case .server: server.log
+        let log: [ChatMessage]? = switch destination {
         case .channel(let name): server.channel(named: name)?.log
         case .privateConversation(let peer): server.privateConversation(with: peer)?.log
         }
