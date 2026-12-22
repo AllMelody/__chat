@@ -39,7 +39,7 @@ struct SidebarView: View {
                 Button("Settings", systemImage: "gear") { isPresentingSettings = true }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("Add Server", systemImage: "plus") { store.isPresentingAddServer = true }
+                Button("Add Server", systemImage: "plus") { store.ask(.addServer) }
             }
         }
         .overlay {
@@ -49,7 +49,7 @@ struct SidebarView: View {
                 } description: {
                     Text("Add an IRC server to chat on.")
                 } actions: {
-                    Button("Add Server…") { store.isPresentingAddServer = true }
+                    Button("Add Server…") { store.ask(.addServer) }
                 }
             }
         }
@@ -145,11 +145,8 @@ struct ServerActions: View {
         switch server.connectionStatus {
         case .connected:
             Button("Disconnect", systemImage: "bolt.horizontal.circle") { store.disconnect(server) }
-            Button("Join Channel…", systemImage: "plus.bubble") {
-                store.pendingJoinServerID = server.id
-                store.isPresentingJoinChannel = true
-            }
-            Button("Change Nickname…", systemImage: "person.text.rectangle") { store.requestNicknameChange(on: server) }
+            Button("Join Channel…", systemImage: "plus.bubble") { store.ask(.joinChannel(on: server)) }
+            Button("Change Nickname…", systemImage: "person.text.rectangle") { store.ask(.changeNickname(on: server)) }
         case .connecting, .reconnecting:
             Button("Cancel Connection", systemImage: "xmark.circle") { store.disconnect(server) }
         case .disconnected, .connectionTimeout:
@@ -159,10 +156,7 @@ struct ServerActions: View {
             Button("Show Log", systemImage: "doc.plaintext") { store.select(SidebarItem(server: server)) }
         }
         Divider()
-        Button("Edit Server…", systemImage: "pencil") {
-            store.pendingEditServerID = server.id
-            store.isPresentingEditServer = true
-        }
-        Button("Delete Server…", systemImage: "trash", role: .destructive) { store.requestDeletion(of: server) }
+        Button("Edit Server…", systemImage: "pencil") { store.ask(.editServer(server)) }
+        Button("Delete Server…", systemImage: "trash", role: .destructive) { store.ask(.deleteServer(server)) }
     }
 }

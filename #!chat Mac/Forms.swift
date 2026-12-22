@@ -98,6 +98,7 @@ struct ServerFormView: View {
 struct JoinChannelView: View {
     @Environment(ChatStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    let server: IRCServer
     @State private var name: String = ""
     /// As for /join: several channels separated by commas, with `#` added where there's no prefix.
     private var channels: [String] { MessageRouter.channelNames(name.filter { !$0.isWhitespace }) }
@@ -114,7 +115,7 @@ struct JoinChannelView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Join") {
-                    guard canJoin, let server = store.server(withID: store.pendingJoinServerID) else { return }
+                    guard canJoin else { return }
                     store.joinChannels(channels, on: server)
                     dismiss()
                 }
@@ -202,6 +203,7 @@ struct TopicEditorView: View {
     @Environment(ChatStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let channel: IRCChannel
+    let server: IRCServer
     @State private var topicDraft: String = ""
 
     var body: some View {
@@ -216,7 +218,7 @@ struct TopicEditorView: View {
                 Button("Set Topic") {
                     let topic = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                     // Setting the same topic again would announce a change to the whole channel.
-                    if topic != (channel.topic ?? "") { store.setTopic(topic, on: channel) }
+                    if topic != (channel.topic ?? "") { store.setTopic(topic, of: channel, on: server) }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

@@ -18,6 +18,7 @@ The installed app, Debug builds and the unit-test host all share the bundle ID `
 
 - **Hook it in:** add a throwaway harness `.swift` file to the copy's `#!chat Mac/` (the synchronized folder picks it up) and call it from `ChatApp.init`. Turn off `NotificationService`'s `requestAuthorization` in the copy. Launch with `open -g -n --env HARNESS=1 <app>`.
 - **Drive it from inside:** the shell has no Accessibility or Screen Recording permission, and asking for either would put a prompt on the user's screen. Type into the composer through its field editor (paste, then `doCommand(by: #selector(NSResponder.insertNewline(_:)))`), and pause about 0.3 s after each Return so SwiftUI clears the draft. Type line breaks as `⏎`, because a raw `\n` inserted into the one-line composer becomes a space.
+- **Sheets:** SwiftUI draws their buttons itself, so there's no `NSButton` to find. Set `AXEnhancedUserInterface` on `NSApp` (`accessibilitySetValue(_:forAttribute:)`), then walk `accessibilityChildren` from the sheet's content view, calling by selector, because the nodes don't declare the protocol. Press with `accessibilityPerformPress`. After each form, type something, cancel and open it again: it should be as it was the first time.
 - **Record state as text:** `cacheDisplay` and `layer.render` miss the log's `NSTextView`.
 - **Wait for sends:** a sent line can sit in the flood queue for a while. Wait for it to appear in the log before relying on it.
 - **Passwords:** to give a harness server a password without touching the Keychain, add the server without one, then set `server.settings.password` in memory.
@@ -39,6 +40,8 @@ The installed app, Debug builds and the unit-test host all share the bundle ID `
 An iPhone Duo simulator reproduces layout and keyboard behavior: fold it, rotate it, press Home. The Duo has a simulator runtime of its own, which `xcodebuild -downloadPlatform iOS` fetches alongside the general one (about 15 GB together). Its iOS is the version the installed Xcode ships, which can be behind the phone's.
 
 - **No copy needed:** a Debug build in the simulator has its own container, apart from the Mac's and the phone's. It reaches the Mac's `127.0.0.1`, so point a server at a fake server there, with TLS off.
+- **Alerts and sheets:** an alert is a `UIAlertController`: read its `textFields` and `actions`, and press with `_dismissWithAction:`. A sheet's buttons are the bar button items in its navigation bar's item groups.
+- **Going to the background:** `xcrun simctl launch <udid> com.apple.Preferences` covers the app, and launching the app again brings it back. iOS allows it about 30 seconds before the connections close.
 - **Logs:** add a temporary `Logger` with a subsystem of its own. Stream it with `xcrun simctl spawn <udid> log stream --style compact --predicate 'subsystem == "…"'`, and read back what the stream missed with `log show --start`.
 
 ## A physical iPhone

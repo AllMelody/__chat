@@ -28,7 +28,7 @@ struct ChatApp: App {
                 FindCommands()
 
                 CommandMenu("Server") {
-                    Button("Add Server…") { store.isPresentingAddServer = true }
+                    Button("Add Server…") { store.ask(.addServer) }
                         .keyboardShortcut("n", modifiers: [.command, .shift])
 
                     Divider()
@@ -45,19 +45,13 @@ struct ChatApp: App {
                         Button("Connect") { if let server { store.connect(server) } }
                             .disabled(server == nil)
                     }
-                    Button("Join Channel…") {
-                        store.pendingJoinServerID = server?.id
-                        store.isPresentingJoinChannel = true
-                    }
-                    .keyboardShortcut("j")
-                    .disabled(server?.isConnected != true)
-                    Button("Change Nickname…") { if let server { store.requestNicknameChange(on: server) } }
+                    Button("Join Channel…") { if let server { store.ask(.joinChannel(on: server)) } }
+                        .keyboardShortcut("j")
                         .disabled(server?.isConnected != true)
-                    Button("Edit Server…") {
-                        store.pendingEditServerID = server?.id
-                        store.isPresentingEditServer = true
-                    }
-                    .disabled(server == nil)
+                    Button("Change Nickname…") { if let server { store.ask(.changeNickname(on: server)) } }
+                        .disabled(server?.isConnected != true)
+                    Button("Edit Server…") { if let server { store.ask(.editServer(server)) } }
+                        .disabled(server == nil)
 
                     Divider()
 
@@ -65,16 +59,14 @@ struct ChatApp: App {
                     // win over the composer, where ⌘⌫ has to keep deleting to the start of the
                     // line.
                     Button("Delete Server…") {
-                        if let server = store.server(withID: store.selectedItemID) {
-                            store.requestDeletion(of: server)
-                        }
+                        if let server = store.server(withID: store.selectedItemID) { store.ask(.deleteServer(server)) }
                     }
                     .disabled(store.server(withID: store.selectedItemID) == nil)
                 }
                 
                 CommandMenu("Channel") {
                     Button("Show Topic…") {
-                        store.isPresentingTopicEditor = true
+                        if let item = store.selectedItem, let channel = item.channel { store.ask(.editTopic(of: channel, on: item.server)) }
                     }
                     .keyboardShortcut("t", modifiers: [.command])
                     .disabled(store.selectedItem?.channel == nil)
@@ -130,8 +122,7 @@ struct PasteCommands: Commands {
                 guard let store else { return }
                 // As Paste does nothing when there's no text to paste.
                 guard let text = NSPasteboard.general.string(forType: .string) else { return NSSound.beep() }
-                store.pendingPasteText = text
-                store.isPresentingPasteSheet = true
+                store.ask(.pasteAndEdit(text))
             }
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(store == nil)

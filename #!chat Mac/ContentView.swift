@@ -17,59 +17,59 @@ struct ContentView: View {
     }
 
     var body: some View {
-        @Bindable var store = store
-        let closing = store.sidebarItem(withID: store.pendingCloseConversationID)
         AutosavingSplitView(left: { leftPane }, right: { rightPane }, autosaveName: "MainSplitRightWidth")
             .onAppear { focusComposer() }
             .onChange(of: activeState) { _, new in if new == .key { focusComposer() } }
             .onChange(of: store.selectedItemID) { _, _ in focusComposer() }
-            .sheet(isPresented: $store.isPresentingAddServer) { ServerFormView() }
-            .sheet(isPresented: $store.isPresentingJoinChannel) { JoinChannelView() }
-            .sheet(isPresented: $store.isPresentingChangeNickname) {
-                if let server = store.server(withID: store.pendingNicknameServerID) {
-                    ChangeNicknameView(server: server)
+            .sheet(item: sheet) { prompt in
+                switch prompt {
+                case .addServer: ServerFormView()
+                case .editServer(let server): ServerFormView(server: server)
+                case .joinChannel(let server): JoinChannelView(server: server)
+                case .changeNickname(let server): ChangeNicknameView(server: server)
+                case .editTopic(let channel, let server): TopicEditorView(channel: channel, server: server)
+                case .pasteAndEdit(let text): PasteSheet(text: text)
+                case .deleteServer, .partChannel, .closeConversation: EmptyView()   // the dialogs below
                 }
             }
-            .sheet(isPresented: $store.isPresentingEditServer) {
-                Group {
-                    if let server = store.server(withID: store.pendingEditServerID) {
-                        ServerFormView(server: server)
-                    } else {
-                        Text("No server selected")
-                            .padding(16)
-                    }
-                }
-            }
-            .sheet(isPresented: $store.isPresentingTopicEditor) {
-                if let channel = store.selectedItem?.channel {
-                    TopicEditorView(channel: channel)
-                }
-            }
-            .sheet(isPresented: $store.isPresentingPasteSheet) { PasteSheet(text: store.pendingPasteText) }
-            .confirmationDialog("Delete Server?", isPresented: $store.isPresentingDeleteServer,
-                                presenting: store.server(withID: store.pendingDeleteServerID)) { server in
+            .confirmationDialog("Delete Server?", isPresented: isPresented(\.serverToDelete), presenting: store.prompt?.serverToDelete) { server in
                 Button("Delete", role: .destructive) { store.deleteServer(server) }
             } message: { server in
                 Text("“\(server.name)” and its saved password will be removed. This can’t be undone.")
             }
-            .confirmationDialog(closing?.channel != nil ? "Part Channel?" : "Close Conversation?",
-                                isPresented: $store.isPresentingCloseConversation, presenting: closing) { conversation in
-                Button(conversation.channel != nil ? "Part" : "Close") { store.closeConversation(conversation) }
-            } message: { conversation in
-                if let channel = conversation.channel {
-                    Text("You’ll leave \(channel.name), and its messages will be cleared.")
-                } else {
-                    Text("Your messages with \(conversation.name) will be cleared.")
-                }
+            .confirmationDialog("Part Channel?", isPresented: isPresented(\.channelToPart), presenting: store.prompt?.channelToPart) { item in
+                Button("Part") { store.closeConversation(item) }
+            } message: { item in
+                Text("You’ll leave \(item.name), and its messages will be cleared.")
+            }
+            .confirmationDialog("Close Conversation?", isPresented: isPresented(\.conversationToClose), presenting: store.prompt?.conversationToClose) { item in
+                Button("Close") { store.closeConversation(item) }
+            } message: { item in
+                Text("Your messages with \(item.name) will be cleared.")
             }
             // Lets the menu commands tell when this window is key, rather than Settings, say.
             .focusedSceneValue(store)
     }
 
+    /// What the user is being asked, when that's in a sheet rather than a dialog.
+    private var sheet: Binding<ChatStore.Prompt?> {
+        Binding {
+            switch store.prompt {
+            case .deleteServer, .partChannel, .closeConversation: nil
+            case let prompt: prompt
+            }
+        } set: { store.prompt = $0 }
+    }
+
+    /// Whether a dialog is up: while the prompt is about its `subject`.
+    private func isPresented<Subject>(_ subject: KeyPath<ChatStore.Prompt, Subject?>) -> Binding<Bool> {
+        Binding { store.prompt?[keyPath: subject] != nil } set: { if !$0 { store.prompt = nil } }
+    }
+
     // MARK: - Left Pane
     private var leftPane: some View {
         VStack(spacing: 0) {
-            if let topic = store.selectedItem?.channel?.topic {
+            if let item = store.selectedItem, let channel = item.channel, let topic = channel.topic {
                 Text(topic)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -78,7 +78,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
-                    .onTapGesture { store.isPresentingTopicEditor = true }
+                    .onTapGesture { store.ask(.editTopic(of: channel, on: item.server)) }
                 Divider()
             }
             // No leading padding here: the log's left gutter comes from the text view's
@@ -143,7 +143,7 @@ struct ContentView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                         Spacer()
-                        Button("Add Server…") { store.isPresentingAddServer = true }
+                        Button("Add Server…") { store.ask(.addServer) }
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(6)
                     }
@@ -162,7 +162,7 @@ struct ContentView: View {
                 .environment(store)
                 .environment(\.controlActiveState, activeState)
             }
-            .contextMenu { Button("Add Server…") { store.isPresentingAddServer = true } }
+            .contextMenu { Button("Add Server…") { store.ask(.addServer) } }
         }, autosaveName: "RightPaneSplitHeight", isVertical: false)
     }
 

@@ -82,8 +82,8 @@ struct ConversationView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Menu("More", systemImage: "ellipsis") {
-                if item.channel != nil {
-                    Button("Topic…", systemImage: "text.quote") { store.isPresentingTopicEditor = true }
+                if let channel = item.channel {
+                    Button("Topic…", systemImage: "text.quote") { store.ask(.editTopic(of: channel, on: item.server)) }
                     Divider()
                     Button("Part Channel…", systemImage: "xmark", role: .destructive) { store.requestClosing(item) }
                 } else if item.isConversation {

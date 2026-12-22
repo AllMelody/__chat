@@ -74,10 +74,12 @@ struct TopicEditorView: View {
     @Environment(ChatStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let channel: IRCChannel
+    let server: IRCServer
     @State private var topicDraft: String
 
-    init(channel: IRCChannel) {
+    init(channel: IRCChannel, server: IRCServer) {
         self.channel = channel
+        self.server = server
         _topicDraft = State(initialValue: channel.topic ?? "")
     }
 
@@ -97,7 +99,7 @@ struct TopicEditorView: View {
                     Button("Set Topic") {
                         let topic = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                         // Setting the same topic again would announce a change to the whole channel.
-                        if topic != (channel.topic ?? "") { store.setTopic(topic, on: channel) }
+                        if topic != (channel.topic ?? "") { store.setTopic(topic, of: channel, on: server) }
                         dismiss()
                     }
                 }

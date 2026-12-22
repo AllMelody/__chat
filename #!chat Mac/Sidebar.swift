@@ -57,11 +57,8 @@ struct ServerRow: View {
         .contextMenu {
             if server.isConnected {
                 Button("Disconnect", action: disconnect)
-                Button("Join Channel…") {
-                    store.pendingJoinServerID = server.id
-                    store.isPresentingJoinChannel = true
-                }
-                Button("Change Nickname…") { store.requestNicknameChange(on: server) }
+                Button("Join Channel…") { store.ask(.joinChannel(on: server)) }
+                Button("Change Nickname…") { store.ask(.changeNickname(on: server)) }
             } else if isConnecting {
                 Button("Cancel Connection", action: disconnect)
             } else {
@@ -71,12 +68,9 @@ struct ServerRow: View {
                 }
             }
             Divider()
-            Button("Edit Server…") {
-                store.pendingEditServerID = server.id
-                store.isPresentingEditServer = true
-            }
+            Button("Edit Server…") { store.ask(.editServer(server)) }
             Divider()
-            Button("Delete Server…", role: .destructive) { store.requestDeletion(of: server) }
+            Button("Delete Server…", role: .destructive) { store.ask(.deleteServer(server)) }
         }
         .onTapGesture { store.select(item) }
     }

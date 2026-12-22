@@ -25,19 +25,39 @@ final class ChatStore {
     // Works as a safety net when @Observable tracking breaks after sleep/wake.
     var logVersion: Int = 0
     
-    // UI state
-    var isPresentingAddServer: Bool = false
-    var isPresentingEditServer: Bool = false
-    var isPresentingJoinChannel: Bool = false
-    var pendingJoinServerID: UUID?
-    var isPresentingChangeNickname: Bool = false
-    var pendingNicknameServerID: UUID?
-    var pendingEditServerID: UUID?
-    var isPresentingDeleteServer: Bool = false
-    var pendingDeleteServerID: UUID?
-    var isPresentingCloseConversation: Bool = false
-    var pendingCloseConversationID: UUID?
-    var isPresentingTopicEditor: Bool = false
+    /// Something to ask the user, in a sheet or an alert.
+    enum Prompt: Identifiable {
+        case addServer
+        case editServer(IRCServer)
+        case joinChannel(on: IRCServer)
+        case changeNickname(on: IRCServer)
+        case editTopic(of: IRCChannel, on: IRCServer)
+        #if os(macOS)
+        /// Edit ▸ Paste and Edit: the clipboard's text, to edit before it's sent.
+        case pasteAndEdit(String)
+        #endif
+        // To confirm: what these do can't be undone.
+        case deleteServer(IRCServer)
+        case partChannel(SidebarItem)
+        case closeConversation(SidebarItem)
+
+        /// Always the same, as there's only one prompt at a time.
+        var id: Int { 0 }
+
+        // What it's about, for alerts, each of which asks only one of these.
+        var serverToJoinOn: IRCServer? { if case .joinChannel(let server) = self { server } else { nil } }
+        var serverToRenameOn: IRCServer? { if case .changeNickname(let server) = self { server } else { nil } }
+        var serverToDelete: IRCServer? { if case .deleteServer(let server) = self { server } else { nil } }
+        var channelToPart: SidebarItem? { if case .partChannel(let item) = self { item } else { nil } }
+        var conversationToClose: SidebarItem? { if case .closeConversation(let item) = self { item } else { nil } }
+    }
+    /// What the user is being asked now. The view that asks it sets this to nil once it's done.
+    var prompt: Prompt?
+
+    /// Asks the user something, unless they're being asked something already.
+    func ask(_ question: Prompt) {
+        if prompt == nil { prompt = question }
+    }
 
     #if os(macOS)
     /// A Find command for the log on screen (Edit ▸ Find). Numbered, so that asking for the
@@ -47,9 +67,6 @@ final class ChatStore {
         var number: Int
     }
     var findRequest: FindRequest?
-    /// Edit ▸ Paste and Edit: the clipboard's text, in a sheet to edit it in before it's sent.
-    var isPresentingPasteSheet = false
-    var pendingPasteText = ""
     #endif
     
     // Preferences
@@ -228,8 +245,7 @@ final class ChatStore {
         connection(to: server).send(.whois(nick))
     }
 
-    func setTopic(_ topic: String, on channel: IRCChannel) {
-        guard let server = servers.first(where: { $0.channels.contains(where: { $0.id == channel.id }) }) else { return }
+    func setTopic(_ topic: String, of channel: IRCChannel, on server: IRCServer) {
         guard server.isConnected else {
             log("Not connected.", in: channel)
             return
@@ -239,9 +255,8 @@ final class ChatStore {
 
     /// Asks the user to confirm before `closeConversation` runs: its shortcut, ⌘W, is easy to
     /// hit by mistake, and the conversation's log goes with it.
-    func requestClosing(_ conversation: SidebarItem) {
-        pendingCloseConversationID = conversation.id
-        isPresentingCloseConversation = true
+    func requestClosing(_ item: SidebarItem) {
+        ask(item.channel != nil ? .partChannel(item) : .closeConversation(item))
     }
 
     /// Leaves a channel, or closes a private conversation, and takes it off the sidebar.
@@ -284,19 +299,6 @@ final class ChatStore {
         persistServers()   // changing a server isn't changing `servers`
     }
 
-    /// Asks the user to confirm before `deleteServer` runs: deleting can't be undone, and it
-    /// also removes the server's password from the Keychain.
-    func requestDeletion(of server: IRCServer) {
-        pendingDeleteServerID = server.id
-        isPresentingDeleteServer = true
-    }
-
-    /// Asks the user for a new nickname on `server`, for `changeNickname` to ask the server for.
-    func requestNicknameChange(on server: IRCServer) {
-        pendingNicknameServerID = server.id
-        isPresentingChangeNickname = true
-    }
-
     /// Asks the server for a new nickname, as /nick does; it confirms the change, or refuses it,
     /// in a reply. It's for this connection: connecting again uses the server's Nickname setting.
     func changeNickname(to nick: String, on server: IRCServer) {
@@ -313,6 +315,7 @@ final class ChatStore {
         log("Changing nick to \(nick)…", in: here)
     }
 
+    /// Can't be undone, and takes the server's password out of the Keychain too.
     func deleteServer(_ server: IRCServer) {
         connectionService.removeConnection(to: server)
         try! keychain.delete(for: server.id)
