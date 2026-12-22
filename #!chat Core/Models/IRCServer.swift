@@ -117,8 +117,7 @@ final class IRCServer: Identifiable {
     }
 
     convenience init(from r: IRCServerRecord) {
-        // Password is NOT taken from the record (it is only the legacy migration value).
-        // ChatStore.loadServers populates `password` from the Keychain after constructing.
+        // ChatStore.loadServers fills in the password, from the Keychain.
         self.init(id: r.id, name: r.name, host: r.host, port: r.port, password: nil, useTLS: r.useTLS ?? false, useSASL: r.useSASL ?? false, autoConnectOnLaunch: r.autoConnectOnLaunch ?? false, nickname: r.nickname)
         // The saved channels show up at once, not yet joined; registering joins them.
         channels = (r.channels ?? []).map { name in
@@ -132,55 +131,19 @@ final class IRCServer: Identifiable {
     }
 }
 
+/// A server as it's saved. Its password isn't here: that's in the Keychain.
 struct IRCServerRecord: Codable {
-    let id: UUID
-    let name: String
-    let host: String
-    let port: Int
-    /// Legacy plaintext password. Only ever DECODED from old persisted JSON for a
-    /// one-time migration into the Keychain; never encoded going forward.
-    let password: String?
-    let useTLS: Bool?
-    let autoConnectOnLaunch: Bool?
-    let nickname: String?
-    let useSASL: Bool?
+    var id: UUID
+    var name: String
+    var host: String
+    var port: Int
+    var useTLS: Bool?
+    var autoConnectOnLaunch: Bool?
+    var nickname: String?
+    var useSASL: Bool?
     /// The channels to join again on connecting, by name. Their keys aren't saved.
-    let channels: [String]?
+    var channels: [String]?
     /// The private conversations open, by whom they're with: kept, like the channels, so that
     /// a notification about one still has it to open after the app has quit.
-    let privateConversations: [String]?
-
-    init(id: UUID, name: String, host: String, port: Int, password: String? = nil, useTLS: Bool?, autoConnectOnLaunch: Bool?, nickname: String? = nil,
-         useSASL: Bool? = nil, channels: [String]? = nil, privateConversations: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.host = host
-        self.port = port
-        self.password = password
-        self.useTLS = useTLS
-        self.autoConnectOnLaunch = autoConnectOnLaunch
-        self.nickname = nickname
-        self.useSASL = useSASL
-        self.channels = channels
-        self.privateConversations = privateConversations
-    }
-
-    // Custom encode: deliberately OMIT password so it never returns to plaintext storage.
-    func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(name, forKey: .name)
-        try c.encode(host, forKey: .host)
-        try c.encode(port, forKey: .port)
-        try c.encodeIfPresent(useTLS, forKey: .useTLS)
-        try c.encodeIfPresent(autoConnectOnLaunch, forKey: .autoConnectOnLaunch)
-        try c.encodeIfPresent(nickname, forKey: .nickname)
-        try c.encodeIfPresent(useSASL, forKey: .useSASL)
-        try c.encodeIfPresent(channels, forKey: .channels)
-        try c.encodeIfPresent(privateConversations, forKey: .privateConversations)
-        // password intentionally not encoded
-    }
-
-    // Decoding is synthesized: optionals use decodeIfPresent, so `password` is still read
-    // from legacy JSON and is nil for new JSON.
+    var privateConversations: [String]?
 }

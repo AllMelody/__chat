@@ -512,24 +512,12 @@ final class ChatStore {
         // A list that won't decode is a bug to fix, not data to replace: crash rather than let
         // the `servers` didSet persist an empty list over the user's servers.
         let records = try! JSONDecoder().decode([IRCServerRecord].self, from: data)
-        var migrated = false
-        let loaded: [IRCServer] = records.map { record in
+        servers = records.map { record in
             let server = IRCServer(from: record)
-            // Migration: legacy records carried a plaintext password. Move it to the Keychain.
-            if let legacy = record.password, !legacy.isEmpty {
-                try! keychain.save(password: legacy, for: record.id)
-                migrated = true
-            }
-            // Load the (possibly just-migrated) password from the Keychain into memory.
             server.password = try! keychain.password(for: record.id)
             return server
         }
-        servers = loaded
         selectedItemID = servers.first?.id
-        // After a migration, make sure the legacy plaintext password is dropped from UserDefaults.
-        // Assigning `servers` already triggers didSet -> persistServers() (and encode(to:) omits the
-        // password), so this is belt-and-suspenders that also states the migration intent explicitly.
-        if migrated { persistServers() }
     }
     
     private func autoConnectFlaggedServers() {
