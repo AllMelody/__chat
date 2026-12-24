@@ -12,6 +12,8 @@ struct ConversationView: View {
     @State private var followsKeyboard = false
     /// Bumped each time the user sends something.
     @State private var sentCount = 0
+    /// Whether a send is emptying the field: see `fieldText`.
+    @State private var isEmptyingField = false
 
     var body: some View {
         LogView(messages: item.logOwner.log, thumbnails: prefs.showImageThumbnails ? store.messageThumbnails : [:], sentCount: sentCount)
@@ -39,7 +41,7 @@ struct ConversationView: View {
             // As in Messages, Return breaks the line and only the button sends, which leaves the
             // keyboard where it is for the next one. Each line goes out as a message of its own.
             // A server takes only commands.
-            TextField(item.isConversation ? "Message \(item.name)" : "Command, like /join #channel", text: $draft, axis: .vertical)
+            TextField(item.isConversation ? "Message \(item.name)" : "Command, like /join #channel", text: fieldText, axis: .vertical)
                 .focused($composerIsFocused)
                 .lineLimit(1...5)
                 .textInputAutocapitalization(.sentences)
@@ -65,11 +67,21 @@ struct ConversationView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .onChange(of: isEmptyingField) { isEmptyingField = false }
+    }
+
+    /// What the field shows: the draft, except that a send empties it in two steps, a space and
+    /// then nothing. After an edit, SwiftUI's field skips the next text it's given, taking it for
+    /// that edit coming back. When that was the empty draft, from a send right behind a
+    /// keystroke, the line sent stayed in the field. Now it's the space that may be skipped.
+    private var fieldText: Binding<String> {
+        Binding { isEmptyingField ? " " : draft } set: { draft = $0 }
     }
 
     private func send() {
         guard item.canSend(draft), store.handleInputFromComposer(draft) else { return }
         draft = ""
+        isEmptyingField = true
         sentCount += 1
     }
 
